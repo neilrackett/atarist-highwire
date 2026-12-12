@@ -13,6 +13,7 @@
 #endif
 
 #include "version.h"
+#include "file_sys.h"
 #include "global.h"
 #include "Location.h"
 #include "mime.h"
@@ -23,6 +24,53 @@
 
 
 static LOCATION proxy = NULL;
+
+extern int __mint; /* MiNTLib: the MiNT version, 0 under TOS */
+
+
+/*----------------------------------------------------------------------------*/
+/* Seconds since 1970 of a UTC date, mon counting from 0, as timegm() gives.
+ * MiNTLib has no timegm(), and its mktime() binary-searches every time_t with a
+ * localtime() each step, about a million cycles a call on a 68000.
+ */
+static long
+utc_seconds (long year, int mon, int mday, int hour, int min, int sec)
+{
+	static const short before[] = { 0, 31, 59, 90, 120, 151,
+	                                181, 212, 243, 273, 304, 334 };
+	long days, y = year -1;
+
+	if (year < 1970 || mon < 0 || mon > 11 || mday < 1) {
+		return 0;
+	}
+	days = (year - 1970) *365 + (y /4 - y /100 + y /400) - 477
+	     + before[mon] + mday -1;
+	if (mon > 1 && !(year %4) && (year %100 || !(year %400))) {
+		days++;
+	}
+	return ((days *24 + hour) *60 + min) *60 + sec;
+}
+
+/*============================================================================*/
+/* time(NULL) without its cost under TOS, where MiNTLib gets the GEMDOS clock
+ * through mktime() as well.  Under MiNT time() is a cheap system call.
+ */
+long
+http_now (void)
+{
+	if (!__mint) {
+		static BOOL zone = FALSE;
+		UWORD d = Tgetdate();
+		UWORD t = Tgettime();
+		if (!zone) {
+			tzset();
+			zone = TRUE;
+		}
+		return utc_seconds (1980 + (d >> 9), ((d >> 5) & 15) -1, d & 31,
+		                    t >> 11, (t >> 5) & 63, (t & 31) *2) + timezone;
+	}
+	return time (NULL);
+}
 
 
 /*============================================================================*/
@@ -119,13 +167,21 @@ http_date (const char * beg)
 	}
 	beg = end;
 	
-	/* read time as hh:mm:ss */
-	sscanf (beg, "%2u:%2u:%2u", &tm.tm_hour, &tm.tm_min, &tm.tm_sec);
-	
-	/* convert to Coordinated Universal Time (UTC) */
-	date =  mktime (&tm);     /* here tm is wrongly asumed to be local time... */
-	date += (tm.tm_isdst > 0 ? 60l*60 : 0) - timezone; /* ... but now it       *
-	                                                    * becomes UTC, again   */
+	/* read time as hh:mm:ss, each field up to two digits */
+	while (isspace (*beg)) beg++;
+	for (i = 0; i < 3 && isdigit (*beg); i++) {
+		int n = *(beg++) - '0';
+		if (isdigit (*beg)) n = n *10 + *(beg++) - '0';
+		if      (i == 0) tm.tm_hour = n;
+		else if (i == 1) tm.tm_min  = n;
+		else             tm.tm_sec  = n;
+		if (*beg != ':') break;
+		beg++;
+	}
+
+	/* the date is UTC already */
+	date = utc_seconds (tm.tm_year + 1900l, tm.tm_mon, tm.tm_mday,
+	                    tm.tm_hour, tm.tm_min, tm.tm_sec);
 	return (date > 0 ? date : 0);
 }
 
@@ -692,7 +748,7 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 		
 		if (!reply) {
 			unsigned int major, minor;
-			hdr->LoclDate = time (NULL);
+			hdr->LoclDate = http_now();
 			if (sscanf (ln_beg, "HTTP/%u.%u %i", &major, &minor, &reply) < 3) {
 				reply = -1;
 				inet_close (sock);

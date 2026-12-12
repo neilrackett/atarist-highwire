@@ -28,6 +28,7 @@ short http_header (LOCATION, HTTP_HDR *, size_t blk_size,
                    LOCATION referer, const char * auth, POSTDATA post_buf);
 
 long     http_date    (const char * buf);
+long     http_now     (void);
 ENCODING http_charset (const char * buf, size_t len, MIMETYPE *);
 
 

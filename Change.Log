@@ -6,6 +6,9 @@ Changes in V. 0.4.9
   - logging, to a file or the console, writes each line at once: every
     piece of a line was a write of its own, and under TOS each of those
     cost about an eighth of a second on an 8 MHz ST
+  - dates from servers, cookies and the cache are worked out directly
+    rather than through the C library, which under TOS took about an
+    eighth of a second on an 8 MHz ST for each
 
 Changes in V. 0.4.8
 

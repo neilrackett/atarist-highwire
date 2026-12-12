@@ -8,6 +8,8 @@
 #include "global.h"
 #include "Location.h"
 #include "cache.h"
+#include "mime.h"
+#include "http.h"
 
 
 #define MAGIC_NUM 0x20040824l /* needs to get updated in case the format of *
@@ -884,7 +886,7 @@ static void
 _exit_flush (void)
 {
 	CACHEITEM citem = __cache_beg;
-	time_t    locl  = time (NULL);
+	time_t    locl  = http_now();
 	while (citem && citem->Object) {
 		CACHEITEM next = citem->NextItem;
 		if (!item_isMem(citem) && citem->Expires && citem->Expires < locl) {
@@ -966,7 +968,7 @@ cache_build (void)
 	}
 	
 	if (file) {
-		time_t locl = time (NULL);
+		time_t locl = http_now();
 		while (!feof (file)) {
 			char buf[1024];
 			LOCATION loc = location_rdIdx (file);

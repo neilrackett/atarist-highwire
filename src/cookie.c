@@ -109,7 +109,7 @@ jar_load (void)
 #endif	
 	if (file) {
 		COOKIEJAR * ptr = &jar_list;
-		long        now = time (NULL);
+		long        now = http_now();
 		char        buff[1024];
 	#ifdef DEBUG
 		if (ftmp && !feof (ftmp)) {
@@ -222,7 +222,7 @@ jar_save (void)
 	FILE * file = (jar_changed ? fopen (jar_file, "wb") : NULL);
 	if (file) {
 		COOKIEJAR jar = jar_list;
-		long      now = time (NULL);
+		long      now = http_now();
 		while (jar) {
 			short i, num = 0;
 			for (i = 0; i < numberof (jar->Cookie) && jar->Cookie[i]; i++) {
@@ -564,7 +564,7 @@ cookie_set (LOCATION loc,
 		if (ftmp) {
 			char buff[1024] = "________________________________________"
 			                  "________________________________________\n";
-			time_t lt = time (NULL);
+			time_t lt = http_now();
 			char * p = strchr (buff, '\0');
 			strftime (p, sizeof(buff), "___%Y-%m-%d_%H:%M:%S", localtime (&lt));
 			p = strchr (p, '\0');
@@ -676,7 +676,7 @@ cookie_Jar (LOCATION loc, COOKIESET * cset)
 			short  i = 0;
 			while ((cookie = jar->Cookie[i]) != NULL) {
 				if (cookie->Expires &&
-				    cookie->Expires <= (!t ? t = time (NULL) : t)) {
+				    cookie->Expires <= (!t ? t = http_now() : t)) {
 					destroy_cookie (&jar->Cookie[i], numberof (jar->Cookie) - i -1);
 					jar_changed = TRUE;
 					continue;
