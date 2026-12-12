@@ -5,6 +5,10 @@
 #include <string.h>
 #include <ctype.h>
 #include <stdio.h> /* printf */
+#include <time.h>
+#ifndef CLK_TCK
+#   define CLK_TCK     CLOCKS_PER_SEC
+#endif
 
 #ifdef __PUREC__
 # include <tos.h>
@@ -32,6 +36,7 @@ typedef struct s_host_entry {
 	ULONG                 Reffs;
 	ULONG                 IdxTag;
 	ULONG                 Ip;
+	long                  Retry; /* clock() before which a failed lookup waits */
 	ULONG                 Flags;
 	UWORD                 Length;
 	char                  Name[1];
@@ -863,6 +868,7 @@ host_store (const char * name, size_t len)
 		ent->Reffs  = 0;
 		ent->IdxTag = 0uL;
 		ent->Ip     = 0uL;
+		ent->Retry  = 0;
 		ent->Flags  = 0uL;
 		ent->Length = len;
 		memcpy (ent->Name, name, len +1);
@@ -935,8 +941,14 @@ host_entry (const char ** name, UWORD max_len, BOOL resolve)
 		ent = host_store (buf, len);
 	}
 #ifdef USE_INET
-	if (ent && !ent->Ip && resolve) {
+	/* A lookup that fails blocks for as long as the resolver waits, and a page
+	 * can name the same dead host for each of its pictures, so a failed one is
+	 * not tried again for half a minute. */
+	if (ent && !ent->Ip && resolve && clock() >= ent->Retry) {
 		inet_host_addr (ent->Name, (long*)&ent->Ip);
+		if (!ent->Ip) {
+			ent->Retry = clock() + 30 * CLK_TCK;
+		}
 	}
 #endif /* USE_INET */
 	

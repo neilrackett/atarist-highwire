@@ -473,6 +473,20 @@ set_cookie (const char * beg, long len, HTTP_HDR * hdr)
 }
 
 
+#ifdef USE_INET
+/*----------------------------------------------------------------------------*/
+/* Sends buf up to *p and starts it over: more than 0 if that went, otherwise
+ * the error, -1 when there is none to give.
+*/
+static long
+req_flush (int sock, char * buf, char ** p)
+{
+	long n = (*p > buf ? inet_send (sock, buf, *p - buf) : 1);
+	*p = buf;
+	return (n > 0 ? n : n < 0 ? n : -1);
+}
+#endif
+
 /*============================================================================*/
 #ifdef USE_INET
 short
@@ -546,7 +560,9 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 		const char rest[] = " HTTP/1.1\r\n";
 		const char * meth = (!keep_alive ? "HEAD " : post_buf ? "POST " : "GET ");
 		char       * p    = strchr (strcpy (buffer, meth), '\0');
-		size_t       len;
+		char       * end  = buffer + sizeof(buffer);
+		long         len  = 1;
+		size_t       n;
 		if (proxy) {
 			UWORD hlen, port;
 			name = location_Host (loc, &hlen);
@@ -562,10 +578,19 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 				p += sprintf (p, ":%u", (unsigned)port);
 			}
 		}
-		len = sizeof(buffer) - (p - buffer) - sizeof(rest);
-		len = location_PathFile (loc, p, len);
-		strcpy (p += len, rest);
-		if ((len = inet_send (sock, buffer, (p - buffer) + sizeof(rest)-1)) > 0) {
+		n = sizeof(buffer) - (p - buffer) - sizeof(rest);
+		n = location_PathFile (loc, p, n);
+		p = strchr (strcpy (p + n, rest), '\0');
+		
+		/* The request is put together in buffer and sent when that is full or
+		 * the request is done.  Sent a piece at a time, as it was, each piece
+		 * went out as a packet of its own, and every one after the first could
+		 * wait on the server's delayed ACK.
+		*/
+		if (end - p < 1024) {
+			len = req_flush (sock, buffer, &p);
+		}
+		if (len > 0) {
 			const char * stack = inet_info();
 			/* Screen geometry, so a transcoding proxy can size images for the
 			 * display instead of guessing.  UA-pixels/UA-color are the old
@@ -602,7 +627,7 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 				sprintf (portbuf, ":%u", (unsigned)hostport);
 			}
 			image_AspectRatio (&ua_aspw, &ua_asph);
-			len = sprintf (buffer,
+			p += sprintf (p,
 			      "HOST: %s%s\r\n"
 			      "User-Agent: Mozilla 4.0 (compatible; Atari "
 			      _HIGHWIRE_FULLNAME_ "/" _HIGHWIRE_VERSION_ " %s)\r\n"
@@ -622,67 +647,95 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			      name, portbuf, (stack ? stack : ""),
 			      vdi_dev.xres +1, vdi_dev.yres +1, ua_col, planes,
 			      ua_aspw, ua_asph, ua_fetch);
-			len = inet_send (sock, buffer, len);
 		}
-		if ((long)len > 0 && referer) {
+		if (len > 0 && referer) {
 			const char text[] = "Referer: ";
-			len = sizeof (text) -1;
-			memcpy (buffer, text, len);
-			len += location_FullName (referer,
-			                          buffer + len, sizeof(buffer) - len -2);
-			strcpy (buffer + len, "\r\n");
-			len = inet_send (sock, buffer, len +2);
+			if (end - p < 2048) {
+				len = req_flush (sock, buffer, &p);
+			}
+			if (len > 0) {
+				p  = strchr (strcpy (p, text), '\0');
+				p += location_FullName (referer, p, end - p -3);
+				p  = strchr (strcpy (p, "\r\n"), '\0');
+			}
 		}
-		if ((long)len > 0 && auth) {
-			len = sprintf (buffer, "Authorization: Basic %s\r\n", auth);
-			len = inet_send (sock, buffer, len);
+		if (len > 0 && auth) {
+			if (end - p < (long)strlen (auth) + 32) {
+				len = req_flush (sock, buffer, &p);
+			}
+			if (len > 0) {
+				p += sprintf (p, "Authorization: Basic %s\r\n", auth);
+			}
 		}
-		if ((long)len > 0 && cfg_AllowCookies) {
+		if (len > 0 && cfg_AllowCookies) {
 			COOKIESET cset;
 			WORD      num = cookie_Jar (loc, &cset);
 			if (num) {
-				WORD       i      = 0;
-				const char text[] = "Cookie: ";
-				len = inet_send (sock, text, sizeof(text) -1);
-				do if ((long)len > 0) {
+				WORD i = 0;
+				if (end - p < 16) {
+					len = req_flush (sock, buffer, &p);
+				}
+				if (len > 0) {
+					p = strchr (strcpy (p, "Cookie: "), '\0');
+				}
+				while (len > 0 && i < num) {
 					COOKIE cookie = cset.Cookie[i++];
-					if (cookie->NameLen + cookie->ValueLen < sizeof(buffer) -3) {
-						len = sprintf (buffer, "%s=%s%s",
-						               cookie->NameStr, cookie->ValueStr,
-						               (i < num ? "; " : "\r\n"));
-						len = inet_send (sock, buffer, len);
+					long   need   = cookie->NameLen + cookie->ValueLen + 4;
+					if (end - p < need) {
+						len = req_flush (sock, buffer, &p);
+					}
+					if (len <= 0) {
+						break;
+					} else if (end - p >= need) {
+						p += sprintf (p, "%s=%s%s",
+						              cookie->NameStr, cookie->ValueStr,
+						              (i < num ? "; " : "\r\n"));
 					} else { /* buffer isn't large enough */
 						if (inet_send (sock, cookie->NameStr, cookie->NameLen) > 0 &&
 						    inet_send (sock, "=",             1)               > 0 &&
 						    inet_send (sock, cookie->ValueStr,cookie->ValueLen) > 0) {
-							len = inet_send (sock, (i < num ? "; " : "\r\n"), 2);
+							p = strchr (strcpy (p, (i < num ? "; " : "\r\n")), '\0');
 						} else {
 							len = -1;
-							break;
 						}
 					}
-				} while (i < num);
+				}
 			}
 		}
-		if ((long)len > 0 && post_buf) {
-			long n = post_buf->BufLength;
-			len = sprintf (buffer,
-			               "Content-type: %s\r\n"
-			               "Content-length: %li\r\n\r\n",
-			               post_buf->ContentType, n);
-			if ((long)(len = inet_send (sock, buffer, len)) > 0 && n) {
-				len = inet_send (sock, post_buf->Buffer, n);
+		if (len > 0 && post_buf) {
+			long size = post_buf->BufLength;
+			if (end - p < (long)strlen (post_buf->ContentType) + 64) {
+				len = req_flush (sock, buffer, &p);
 			}
-		}
-		/* The blank line that ends the headers.  A POST has already sent one
-		 * ahead of its body, and sending a second puts two bytes on the wire
-		 * past the Content-length we just promised.
+			if (len > 0) {
+				p += sprintf (p,
+				              "Content-type: %s\r\n"
+				              "Content-length: %li\r\n\r\n",
+				              post_buf->ContentType, size);
+				if (end - p > size) {
+					memcpy (p, post_buf->Buffer, size);
+					p += size;
+				} else if ((len = req_flush (sock, buffer, &p)) > 0 && size) {
+					len = inet_send (sock, post_buf->Buffer, size);
+				}
+			}
+		/* The blank line that ends the headers.  A POST has already put one
+		 * ahead of its body, and a second would be two bytes on the wire past
+		 * the Content-length just promised.
 		*/
-		if ((long)len >= 0 && !post_buf) {
-			len = inet_send (sock, "\r\n", 2);
+		} else if (len > 0) {
+			if (end - p < 3) {
+				len = req_flush (sock, buffer, &p);
+			}
+			if (len > 0) {
+				p = strchr (strcpy (p, "\r\n"), '\0');
+			}
 		}
-		if ((long)len < 0) {
-			if ((long)len < -1) {
+		if (len > 0) {
+			len = req_flush (sock, buffer, &p);
+		}
+		if (len < 0) {
+			if (len < -1) {
 				sprintf (buffer, "<b>Error: %s</b><p><font size=\"2\">"
 				         "The connection was made, but sending the request "
 				         "failed with the error above.</font>",

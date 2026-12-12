@@ -18,6 +18,10 @@ Changes in V. 0.4.9
     on a Mega STE, and in 7.6 instead of 15.6 on a TT
   - the scroll bar keeps up when pictures arriving below the part shown
     make the page longer, and its arrow is no longer redrawn a pixel out
+  - a host name that cannot be looked up is not tried again for half a
+    minute, where each picture on a page from it waited on the resolver
+  - a request goes out in one piece instead of up to a dozen, each of
+    which could wait on the server to acknowledge the one before
 
 Changes in V. 0.4.8
 
