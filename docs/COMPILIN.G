@@ -49,10 +49,10 @@ under its own name, then zips the lot into build/hwYYMMDD.zip.
 GitHub builds the snapshot releases with make release, which adds
 the names they are uploaded under, in build/release/.
 
-   The image libraries -- giflib, libpng and libjpeg -- are in
-neither the container nor the FreeMiNT packages, so lib/ carries
-them prebuilt for each CPU.  lib/README.md says where they came
-from.
+   The image libraries -- libpng and libjpeg -- are in neither
+the container nor the FreeMiNT packages, so lib/ carries them
+prebuilt for each CPU, and lib/README.md says where they came
+from.  GIF is decoded by HighWire itself.
 
 GEM Lib use
 

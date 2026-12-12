@@ -22,10 +22,6 @@
   #include "png.h"
 #endif
 
-#ifdef LIBGIF
-  #include "gif_lib.h"
-#endif
-
 #ifdef LIBJPG
   #define XMD_H /* avoid redefining INT16 and INT32, already done in gemlib */
 #undef INLINE
@@ -211,22 +207,6 @@ about_highwire (TEXTBUFF current, WORD link_color)
 		sprintf (buf,
 		         "\025libpng:\005\024\022%s\020 \026\024\r",
 		         PNG_LIBPNG_VER_STRING);
-		*(++w) = render_text (current, buf);
-		tab    = max (tab, (*w)->word_width);
-    #endif
-  #endif
-
-  #ifdef LIBGIF
-    #if defined(GIF_LIB_VERSION)
-		sprintf (buf,
-		         "\025gif_lib:\005\024\022%s\020 \026\024\r",
-		         GIF_LIB_VERSION);
-		*(++w) = render_text (current, buf);
-		tab    = max (tab, (*w)->word_width);
-    #elif defined(GIFLIB_MAJOR) && defined(GIFLIB_MINOR) && defined(GIFLIB_RELEASE)
-		sprintf (buf,
-		         "\025gif_lib:\005\024\022%d.%d.%d\020 \026\024\r",
-		         GIFLIB_MAJOR, GIFLIB_MINOR, GIFLIB_RELEASE);
 		*(++w) = render_text (current, buf);
 		tab    = max (tab, (*w)->word_width);
     #endif

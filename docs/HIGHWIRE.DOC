@@ -63,7 +63,6 @@ Last updated: December 22, 2003
    HighWire also includes code from these libraries, each under its own
    license:
 
-     - giflib, in doc\giflib.txt
      - libpng, in doc\libpng.txt
      - libjpeg, in doc\libjpeg.txt.  This software is based in part on
        the work of the Independent JPEG Group.

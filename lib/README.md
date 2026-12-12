@@ -7,7 +7,6 @@ here: the toolchain already has it.
 
 | Library | Version | Origin | Licence |
 |---|---|---|---|
-| `giflib/` | 5.1.4 | `giflib-5.1.4-mint-dev.tar.xz` | MIT, in `COPYING` |
 | `libpng/` | 1.6.34 | `libpng-1.6.34-mint-dev.tar.xz` | libpng, in `LICENSE` |
 | `jpeg/` | 8d | `jpeg-8d-mint-dev.tar.xz` | IJG, under LEGAL ISSUES in `README` |
 
@@ -27,4 +26,4 @@ links.
 The IJG licence asks that a binary-only release say, in its documentation,
 that it "is based in part on the work of the Independent JPEG Group";
 docs/HIGHWIRE.DOC and the help pages do. `make dist` ships each licence in the
-release's doc folder, as giflib.txt, libpng.txt and libjpeg.txt.
+release's doc folder, as libpng.txt and libjpeg.txt.

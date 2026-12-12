@@ -59,7 +59,7 @@ from before the move to the GPL is also available under its original
 zlib-style licence, which is kept, unaltered, in
 [docs/HIGHWIRE.DOC](docs/HIGHWIRE.DOC).
 
-The vendored [`lib/`](lib/) libraries keep their own licences: giflib is MIT,
-libpng and libjpeg have their own permissive licences, and all are compatible.
+The vendored [`lib/`](lib/) libraries keep their own licences: libpng and
+libjpeg have their own permissive licences, and both are compatible.
 This software is based in part on the work of the Independent JPEG Group. The
 third-party headers under `modules/network.src/include` keep their own terms.
