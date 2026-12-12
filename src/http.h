@@ -29,7 +29,7 @@ typedef struct s_http_hdr {
 void hhtp_proxy (const char * host, short port);
 BOOL http_hasProxy (void);
 
-extern long http_heard; /* clock() when some connection last brought data */
+long  http_recv    (int sock, char * buf, size_t len);
 
 short http_request (LOCATION, HTTP_HDR *, short * p_sock,
                     LOCATION referer, const char * auth, POSTDATA post_buf);

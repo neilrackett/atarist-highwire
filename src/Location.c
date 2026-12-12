@@ -6,9 +6,6 @@
 #include <ctype.h>
 #include <stdio.h> /* printf */
 #include <time.h>
-#ifndef CLK_TCK
-#   define CLK_TCK     CLOCKS_PER_SEC
-#endif
 
 #ifdef __PUREC__
 # include <tos.h>

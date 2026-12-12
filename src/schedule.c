@@ -7,9 +7,6 @@
 #include <stddef.h>
 #include <stdlib.h>
 #include <time.h>
-#ifndef CLK_TCK
-#   define CLK_TCK     CLOCKS_PER_SEC
-#endif
 
 #include "hw-types.h"
 #include "schedule.h"

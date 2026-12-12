@@ -6,9 +6,6 @@
 #include <time.h>
 #include <gemx.h>
 
-#ifndef CLK_TCK
-#   define CLK_TCK     CLOCKS_PER_SEC
-#endif
 
 #ifdef __PUREC__
 # define CONTAINR struct s_containr *

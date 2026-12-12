@@ -72,6 +72,22 @@ log_line (int fd, const char * head, const char * fmt, va_list args,
 }
 
 
+/* To the file if there is one, else to the console 'con' with 'head', in its
+ * colours and back to black after, or with "HighWire:" inverse.
+ */
+static void
+log_to (int con, const char * head, const char * fmt, va_list args)
+{
+	if (log_fd >= 0) {
+		log_line (log_fd, "HighWire: ", fmt, args, "");
+	} else if (!ignore_colours) {
+		log_line (con, head, fmt, args, "\33b?");
+	} else {
+		log_line (con, "\33pHighWire:\33q ", fmt, args, "");
+	}
+}
+
+
 void init_logging(void)
 {
 	if (logging_is_on) {
@@ -98,15 +114,7 @@ void errprintf(const char *s, ...)
 	if (!logging_is_on) return;
 
 	va_start(arglist, s);
-	if (log_fd >= 0) {
-		log_line (log_fd, "HighWire: ", s, arglist, "");
-	} else if (!ignore_colours) {
-		/* print error line in red, then back to black */
-		log_line (2, "\33c7\33b1HighWire: ", s, arglist, "\33b?");
-	} else {
-		/* print "HighWire:" inverse */
-		log_line (2, "\33pHighWire:\33q ", s, arglist, "");
-	}
+	log_to (2, "\33c7\33b1HighWire: ", s, arglist);  /* error line in red */
 	va_end(arglist);
 }
 
@@ -117,21 +125,14 @@ void errprintf(const char *s, ...)
  */
 void logprintf(const short color, const char *s, ...)
 {
+	char    head[] = "\33c7\33b4HighWire:\33b? ";
 	va_list arglist;
 
 	if (!logging_is_on) return;
 
+	/* "HighWire:" in blue, the rest in 'color' */
+	head[sizeof(head) -3] = (char)color;
 	va_start(arglist, s);
-	if (log_fd >= 0) {
-		log_line (log_fd, "HighWire: ", s, arglist, "");
-	} else if (!ignore_colours) {
-		/* print "HighWire:" in blue, the rest in 'color', then back to black */
-		char head[] = "\33c7\33b4HighWire:\33b? ";
-		head[sizeof(head) -3] = (char)color;
-		log_line (1, head, s, arglist, "\33b?");
-	} else {
-		/* print "HighWire:" inverse */
-		log_line (1, "\33pHighWire:\33q ", s, arglist, "");
-	}
+	log_to (1, head, s, arglist);
 	va_end(arglist);
 }

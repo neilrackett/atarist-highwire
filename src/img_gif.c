@@ -369,21 +369,16 @@ decGif_read (IMGINFO info, CHAR * buffer)
 			next->first  = prev->first;
 			next->last   = ent->first;
 			next->length = prev->length +1;
-			if (++next == g->limit) {
-				g->size = size;
-				g->mask = mask;
-				g->next = next;
-				gif_grow (g);
-				size = g->size;
-				mask = g->mask;
-				next = g->next;
-			}
-		} else if (next == g->limit) { /* after the first code too, as giflib */
+			next++;
+		}
+		if (next == g->limit) { /* after the first code too, as giflib */
 			g->size = size;
 			g->mask = mask;
+			g->next = next;
 			gif_grow (g);
 			size = g->size;
 			mask = g->mask;
+			next = g->next;
 		}
 		prev = ent;
 	}

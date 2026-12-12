@@ -115,6 +115,15 @@ conn_close (LOADER loader)
 		net_conns--;
 	}
 }
+
+static void
+hdr_free (LOADER loader)
+{
+	if (loader->rdHdr) {
+		free (loader->rdHdr);
+		loader->rdHdr = NULL;
+	}
+}
 #endif /* USE_INET */
 
 
@@ -440,9 +449,7 @@ delete_loader (LOADER * p_loader)
 
 #ifdef USE_INET
 		conn_close (loader);
-		if (loader->rdHdr) {
-			free (loader->rdHdr);
-		}
+		hdr_free (loader);
 #endif /* USE_INET */
 		if (loader->rdList) {
 			LDRCHUNK chunk = loader->rdList, next;
@@ -644,11 +651,10 @@ chunked_job (void * arg, long invalidated)
 			long n = loader->rdTlen -2;
 			data   = (n > 0 ? memchr (data +2, '\n', n) : NULL);
 			if (!data) {
-				n = inet_recv (loader->rdSocket, loader->rdTemp + loader->rdTlen,
+				n = http_recv (loader->rdSocket, loader->rdTemp + loader->rdTlen,
 				               sizeof (loader->rdTemp) - loader->rdTlen);
 
 				if (n > 0) {
-					http_heard = clock();
 					loader->rdTlen += n;
 					if (loader->rdTlen > 2) {
 						data = memchr (loader->rdTemp +2, '\n', loader->rdTlen -2);
@@ -777,7 +783,7 @@ receive_job (void * arg, long invalidated)
 	}
 	
 	if (loader->rdLeft) {
-		long n = inet_recv (loader->rdSocket, loader->rdDest, loader->rdLeft);
+		long n = http_recv (loader->rdSocket, loader->rdDest, loader->rdLeft);
 		int  r = JOB_AGED;
 
 		if (n < 0) { /* no more data available */
@@ -785,7 +791,6 @@ receive_job (void * arg, long invalidated)
 			loader->rdLeft   = 0;
 		
 		} else if (n) {
-			http_heard = clock();
 			loader->rdDest   += n;
 			loader->rdLeft   -= n;
 			loader->DataFill += n;
@@ -846,27 +851,48 @@ receive_job (void * arg, long invalidated)
 #define CACHE_LK(loader) (!(loader)->PostBuf && \
                           ((loader)->Target || !(loader)->SuccJob))
 
-static int request_job (void * arg, long invalidated);
-static int reply_job   (void * arg, long invalidated);
-
-/*----------------------------------------------------------------------------*/
+/* Gives up the cache entry the loader took, if it did. */
 static void
-hdr_free (LOADER loader)
+cache_drop (LOADER loader)
 {
-	if (loader->rdHdr) {
-		free (loader->rdHdr);
-		loader->rdHdr = NULL;
+	if (CACHE_LK(loader)) {
+		cache_abort (loader->Location);
 	}
 }
+
+/* A dropped connection or a timeout gets another go while tries are left. */
+static BOOL
+retry_left (LOADER loader, short reply)
+{
+	if ((reply == -ECONNRESET || reply == -ETIMEDOUT) && loader->Retry) {
+		loader->Retry--;
+		return TRUE;
+	}
+	return FALSE;
+}
+
+/* What the loader is doing with the host, in the status bar of its page. */
+static void
+host_info (LOADER loader, const char * what)
+{
+	const char * host = (loader->Target
+	                     ? location_Host (loader->Location, NULL) : NULL);
+	if (host && *host) {
+		char buf[300];
+		sprintf (buf, "%s%.*s", what, (int)(sizeof(buf) - strlen (what) -1), host);
+		containr_notify (loader->Target, HW_SetInfo, buf);
+	}
+}
+
+static int request_job (void * arg, long invalidated);
+static int reply_job   (void * arg, long invalidated);
 
 /*----------------------------------------------------------------------------*/
 /* A loader dropped while it requests: its cache entry goes too. */
 static int
 request_drop (LOADER loader, long invalidated)
 {
-	if (CACHE_LK(loader)) {
-		cache_abort (loader->Location);
-	}
+	cache_drop (loader);
 	hdr_free (loader);
 	if (loader->SuccJob) {
 		(*loader->SuccJob)(loader, invalidated);
@@ -883,9 +909,7 @@ static int
 request_fail (LOADER loader, short reply, const char * text)
 {
 	conn_close (loader);
-	if (CACHE_LK(loader)) {
-		cache_abort (loader->Location);
-	}
+	cache_drop (loader);
 	/* The error texts carry markup for a small description under the title,
 	 * and anything without markup reads the same either way.
 	*/
@@ -982,14 +1006,7 @@ request_job (void * arg, long invalidated)
 		                     "<b>Out of memory</b><p><font size=\"2\">"
 		                     "There was none left to send the request.</font>");
 	}
-	if (loader->Target) {
-		const char * host = location_Host (loc, NULL);
-		if (host && *host) {
-			char buf[300];
-			sprintf (buf, "Connecting: %.*s", (int)(sizeof(buf) -13), host);
-			containr_notify (loader->Target, HW_SetInfo, buf);
-		}
-	}
+	host_info (loader, "Connecting: ");
 	reply = http_request (loc, loader->rdHdr, &sock, loader->Referer,
 	                      (loader->rdAuth ? loader->AuthBasic : NULL),
 	                      loader->PostBuf);
@@ -998,8 +1015,7 @@ request_job (void * arg, long invalidated)
 		sched_insert (reply_job, loader, (long)loader->Target, PRIO_RECIVE);
 		return JOB_DONE;
 	}
-	if ((reply == -ECONNRESET || reply == -ETIMEDOUT) && loader->Retry) {
-		loader->Retry--;
+	if (retry_left (loader, reply)) {
 		return JOB_KEEP; /* try connecting later */
 	}
 	if (reply == -35/*EMFILE*/) {
@@ -1019,8 +1035,6 @@ reply_job (void * arg, long invalidated)
 	short      reply;
 	
 	BOOL hdr_only = (!loader->Target && loader->SuccJob);
-	BOOL cache_lk = CACHE_LK(loader);
-#define CACHE_ABORT(loc)   { if (cache_lk) cache_abort (loc); }
 	
 	if (invalidated) {
 		return request_drop (loader, invalidated);
@@ -1035,8 +1049,7 @@ reply_job (void * arg, long invalidated)
 		conn_close (loader); /* closed after an error */
 	}
 	
-	if ((reply == -ECONNRESET || reply == -ETIMEDOUT) && loader->Retry) {
-		loader->Retry--;
+	if (retry_left (loader, reply)) {
 		sched_insert (request_job, loader, (long)loader->Target, 0);
 		return JOB_DONE; /* try connecting again */
 	}
@@ -1089,7 +1102,7 @@ reply_job (void * arg, long invalidated)
 			if ((loader->AuthRealm = strdup (hdr->Realm)) != NULL &&
 			    (loader->Data = malloc (size)) != NULL) {
 				conn_close (loader);
-				CACHE_ABORT(loc);
+				cache_drop (loader);
 				size = sprintf (loader->Data, form,
 				                (int)titl_s, titl, hdr->Realm, host, text);
 				loader->Data[++size] = '\0';
@@ -1107,7 +1120,7 @@ reply_job (void * arg, long invalidated)
 		LOCATION redir  = new_location (hdr->Rdir, loader->Location);
 		CACHED   cached = (hdr_only ? NULL : cache_lookup (redir, 0, NULL));
 		conn_close  (loader);
-		CACHE_ABORT(loc);
+		cache_drop  (loader);
 		hdr_free    (loader);
 		
 		if (!loader->MimeType) {
@@ -1150,14 +1163,7 @@ reply_job (void * arg, long invalidated)
 		}
 	}
 	if (reply == 200) {
-		if (loader->Target) {
-			const char * host = location_Host (loc, NULL);
-			if (host && *host) {
-				char buf[300];
-				sprintf (buf, "Receiving from %.*s", (int)(sizeof(buf) -16), host);
-				containr_notify (loader->Target, HW_SetInfo, buf);
-			}
-		}
+		host_info (loader, "Receiving from ");
 		loader->Date  = (hdr->Modified > 0 ? hdr->Modified : hdr->SrvrDate);
 		loader->Tdiff = hdr->LoclDate - hdr->SrvrDate;
 		if (hdr->Expires > 0) {
@@ -1212,9 +1218,7 @@ reply_job (void * arg, long invalidated)
 				loader->rdDest[0] = '\0';
 				loader->rdDest[1] = '\0';
 				loader->rdDest[2] = '\0';
-				/* a short file, already finished */
-				conn_close (loader);
-				return receive_job (loader, 0);
+				return receive_job (loader, 0); /* a short file, already done */
 			}
 			sched_insert (receive_job, loader, (long)loader->Target, PRIO_RECIVE);
 			return JOB_DONE;
@@ -1236,8 +1240,6 @@ reply_job (void * arg, long invalidated)
 	}
 	/* something went wrong */
 	return request_fail (loader, reply, hdr->Head);
-
-#undef CACHE_ABORT
 }
 #endif /* USE_INET */
 

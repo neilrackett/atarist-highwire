@@ -13,9 +13,6 @@
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
-#ifndef CLK_TCK
-#   define CLK_TCK     CLOCKS_PER_SEC
-#endif
 #include <gem.h>
 #include <cflib.h>
 

@@ -8,7 +8,6 @@
 #include "global.h"
 #include "Location.h"
 #include "cache.h"
-#include "mime.h"
 #include "http.h"
 
 
@@ -61,7 +60,6 @@ static size_t    __cache_dsk_max = 0;
 static size_t    __cache_dsk_num = 0;
 static size_t    __cache_dsk_lim = 0;
 static WORD      __cache_changed = FALSE;
-static BOOL      __cache_reorder = FALSE; /* only the order is out of date */
 static long      __cache_stale   = 0;     /* lines of cache.idx since gone */
 static LOCATION  __cache_dir  = NULL;
 static char    * __cache_path = NULL;
@@ -269,7 +267,7 @@ item_reorder (CACHEITEM citem)
 	citem->NextItem       = __cache_beg;
 	__cache_beg           = citem;
 	
-	return (__cache_reorder = TRUE);
+	return (__cache_changed = TRUE);
 }
 
 
@@ -885,7 +883,6 @@ cache_flush (CACHEITEM citem)
 	fclose (file);
 	if (!single) {
 		__cache_changed = FALSE;
-		__cache_reorder = FALSE;
 		__cache_stale   = 0;
 	}
 	
@@ -907,7 +904,7 @@ _exit_flush (void)
 		}
 		citem = next;
 	}
-	if (__cache_dir && (__cache_changed == TRUE || __cache_reorder)) {
+	if (__cache_dir && __cache_changed == TRUE) {
 		cache_flush (NULL);
 	}
 	if (mem_TidyUp) { /* usefull for debugging */
@@ -935,27 +932,6 @@ read_hex (char ** ptr)
 }
 
 /*----------------------------------------------------------------------------*/
-static void
-clear_dir (void)
-{
-	DTA * old = Fgetdta(), dta;
-	Fsetdta (&dta);
-	strcpy (__cache_file, "*.*");
-	if (Fsfirst (__cache_path, 0x0000) == E_OK) do {
-		if ((strchr (base32, toupper (dta.d_fname[0])) &&
-		     strchr (base32, toupper (dta.d_fname[1])) &&
-		     strchr (base32, toupper (dta.d_fname[2])) &&
-		     strchr (base32, toupper (dta.d_fname[3])) &&
-		     (!dta.d_fname[4] || (dta.d_fname[4] == '.')))
-		    || stricmp (dta.d_fname, "cache.idx") == 0) {
-			strcpy  (__cache_file,  dta.d_fname);
-			Fdelete (__cache_path);
-		}
-	} while (Fsnext() == E_OK);
-	Fsetdta (old);
-}
-
-/*----------------------------------------------------------------------------*/
 /* The number a cache file is named after, or -1 if the name is not one. */
 static long
 file_num (const char * name)
@@ -970,6 +946,23 @@ file_num (const char * name)
 		num = (num << 5) | (p - base32);
 	}
 	return (!name[4] || name[4] == '.' ? num : -1);
+}
+
+/*----------------------------------------------------------------------------*/
+static void
+clear_dir (void)
+{
+	DTA * old = Fgetdta(), dta;
+	Fsetdta (&dta);
+	strcpy (__cache_file, "*.*");
+	if (Fsfirst (__cache_path, 0x0000) == E_OK) do {
+		if (file_num (dta.d_fname) >= 0
+		    || stricmp (dta.d_fname, "cache.idx") == 0) {
+			strcpy  (__cache_file,  dta.d_fname);
+			Fdelete (__cache_path);
+		}
+	} while (Fsnext() == E_OK);
+	Fsetdta (old);
 }
 
 static int
@@ -1004,17 +997,19 @@ files_present (size_t * count)
 		} else if (num == max) {
 			long * l = realloc (list, (max += 256) * sizeof(long));
 			if (!l) {
-				Fsetdta (old);
 				free (list);
-				return NULL;
+				list = NULL;
+				break;
 			}
 			list = l;
 		}
 		list[num++] = n;
 	} while (Fsnext() == E_OK);
 	Fsetdta (old);
-	qsort (list, num, sizeof(long), cmp_num);
-	*count = num;
+	if (list) {
+		qsort (list, num, sizeof(long), cmp_num);
+		*count = num;
+	}
 	return list;
 }
 
@@ -1115,15 +1110,11 @@ cache_build (void)
 		__cache_changed = TRUE;
 	}
 	
-	/* The exit flush is wanted every time now, not only when the index was
-	 * rewritten here: what is left to it is no longer written as it happens. */
 	if (__cache_changed && !cache_flush (NULL)) {
 		free_location (&__cache_dir);
 		__cache_changed = FALSE;
-		if (mem_TidyUp) { /* usefull for debugging */
-			atexit (_exit_flush);
-		}
-	} else {
+	}
+	if (__cache_dir || mem_TidyUp) {
 		atexit (_exit_flush);
 	}
 }

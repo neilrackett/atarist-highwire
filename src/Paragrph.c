@@ -346,7 +346,8 @@ vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 	long       r_height  = 0;
 	H_ALIGN    align;
 	WORD hanging, hang_nxt;
-	long       fmt_x     = 0;
+	BOOL       memo      = (!blocker->L.bottom && !blocker->L.width
+	                        && !blocker->R.bottom && !blocker->R.width);
 	ULONG      fmt_sig   = 0;
 
 	/* supress 'a name' tags from making empty lines */
@@ -371,14 +372,10 @@ vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 	/* With no float cutting in, the same width and the same word sizes give
 	 * the same lines, which a reflow for one picture would otherwise redo for
 	 * every paragraph on the page. */
-	if (!blocker->L.bottom && !blocker->L.width
-	    && !blocker->R.bottom && !blocker->R.width) {
-		fmt_x   = This->Rect.X;
-		fmt_sig = format_sig (par, int_width);
-		if (fmt_sig && par->FmtWidth == width && par->FmtX == fmt_x
-		    && par->FmtSig == fmt_sig) {
-			return;
-		}
+	if (memo && par->FmtWidth == width && par->FmtX == This->Rect.X
+	    && (fmt_sig = format_sig (par, int_width)) != 0
+	    && par->FmtSig == fmt_sig) {
+		return;
 	}
 	par->FmtWidth = -1;
 	This->Rect.H  = dombox_TopDist (This);
@@ -440,7 +437,7 @@ vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 				 * lines built so far stay, the list is already terminated by
 				 * the NULL just stored, and the tail below skips itself. */
 				hw_lowmemory();
-				fmt_sig = 0;
+				memo = FALSE;
 				break;
 			}
 			line->NextLine = NULL;
@@ -610,9 +607,9 @@ vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 	This->Rect.W += dombox_LftDist (This) + dombox_RgtDist (This);
 	This->Rect.H += dombox_BotDist (This);
 
-	if (fmt_sig && (fmt_sig = format_sig (par, -1)) != 0) {
+	if (memo && (fmt_sig || (fmt_sig = format_sig (par, -1)) != 0)) {
 		par->FmtWidth = width;
-		par->FmtX     = fmt_x;
+		par->FmtX     = This->Rect.X;
 		par->FmtSig   = fmt_sig;
 	}
 }

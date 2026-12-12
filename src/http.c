@@ -8,9 +8,6 @@
 #ifdef LATTICE
 # define timezone __timezone
 #endif
-#ifndef CLK_TCK
-#   define CLK_TCK     CLOCKS_PER_SEC
-#endif
 
 #include "version.h"
 #include "file_sys.h"
@@ -25,7 +22,7 @@
 
 static LOCATION proxy = NULL;
 
-long http_heard = 0;
+static long http_heard = 0; /* clock() when some connection last brought data */
 
 extern int __mint; /* MiNTLib: the MiNT version, 0 under TOS */
 
@@ -120,6 +117,7 @@ http_date (const char * beg)
 	const char mon[][4] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
 	                       "Aug", "Sep", "Oct", "Nov", "Dec" };
 	struct tm  tm = { 0, 0, 0, -1, -1, -1, 0,0,0 };
+	int        hms[3] = { 0, 0, 0 };
 	char     * end;
 	BOOL       asc;
 	short      i;
@@ -172,18 +170,15 @@ http_date (const char * beg)
 	/* read time as hh:mm:ss, each field up to two digits */
 	while (isspace (*beg)) beg++;
 	for (i = 0; i < 3 && isdigit (*beg); i++) {
-		int n = *(beg++) - '0';
-		if (isdigit (*beg)) n = n *10 + *(beg++) - '0';
-		if      (i == 0) tm.tm_hour = n;
-		else if (i == 1) tm.tm_min  = n;
-		else             tm.tm_sec  = n;
+		hms[i] = *(beg++) - '0';
+		if (isdigit (*beg)) hms[i] = hms[i] *10 + *(beg++) - '0';
 		if (*beg != ':') break;
 		beg++;
 	}
 
 	/* the date is UTC already */
 	date = utc_seconds (tm.tm_year + 1900l, tm.tm_mon, tm.tm_mday,
-	                    tm.tm_hour, tm.tm_min, tm.tm_sec);
+	                    hms[0], hms[1], hms[2]);
 	return (date > 0 ? date : 0);
 }
 
@@ -485,7 +480,28 @@ req_flush (int sock, char * buf, char ** p)
 {
 	long n = (*p > buf ? inet_send (sock, buf, *p - buf) : 1);
 	*p = buf;
-	return (n > 0 ? n : n < 0 ? n : -1);
+	return (n ? n : -1);
+}
+
+/* Room for need more bytes at *p, sending what is there if it takes that. */
+static long
+req_room (int sock, char * buf, char ** p, const char * end, long need)
+{
+	return (end - *p < need ? req_flush (sock, buf, p) : 1);
+}
+
+/*============================================================================*/
+/* inet_recv(), noting when a read brings data: a header only times out when
+ * no connection has brought any for that long.
+*/
+long
+http_recv (int sock, char * buf, size_t len)
+{
+	long n = inet_recv (sock, buf, len);
+	if (n > 0) {
+		http_heard = clock();
+	}
+	return n;
 }
 
 /*----------------------------------------------------------------------------*/
@@ -586,10 +602,7 @@ http_request (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
 		 * went out as a packet of its own, and every one after the first could
 		 * wait on the server's delayed ACK.
 		*/
-		if (end - p < 1024) {
-			len = req_flush (sock, buffer, &p);
-		}
-		if (len > 0) {
+		if ((len = req_room (sock, buffer, &p, end, 1024)) > 0) {
 			const char * stack = inet_info();
 			/* Screen geometry, so a transcoding proxy can size images for the
 			 * display instead of guessing.  UA-pixels/UA-color are the old
@@ -649,20 +662,15 @@ http_request (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
 		}
 		if (len > 0 && referer) {
 			const char text[] = "Referer: ";
-			if (end - p < 2048) {
-				len = req_flush (sock, buffer, &p);
-			}
-			if (len > 0) {
+			if ((len = req_room (sock, buffer, &p, end, 2048)) > 0) {
 				p  = strchr (strcpy (p, text), '\0');
 				p += location_FullName (referer, p, end - p -3);
 				p  = strchr (strcpy (p, "\r\n"), '\0');
 			}
 		}
 		if (len > 0 && auth) {
-			if (end - p < (long)strlen (auth) + 32) {
-				len = req_flush (sock, buffer, &p);
-			}
-			if (len > 0) {
+			if ((len = req_room (sock, buffer, &p, end,
+			                     (long)strlen (auth) + 32)) > 0) {
 				p += sprintf (p, "Authorization: Basic %s\r\n", auth);
 			}
 		}
@@ -671,19 +679,13 @@ http_request (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
 			WORD      num = cookie_Jar (loc, &cset);
 			if (num) {
 				WORD i = 0;
-				if (end - p < 16) {
-					len = req_flush (sock, buffer, &p);
-				}
-				if (len > 0) {
+				if ((len = req_room (sock, buffer, &p, end, 16)) > 0) {
 					p = strchr (strcpy (p, "Cookie: "), '\0');
 				}
 				while (len > 0 && i < num) {
 					COOKIE cookie = cset.Cookie[i++];
 					long   need   = cookie->NameLen + cookie->ValueLen + 4;
-					if (end - p < need) {
-						len = req_flush (sock, buffer, &p);
-					}
-					if (len <= 0) {
+					if ((len = req_room (sock, buffer, &p, end, need)) <= 0) {
 						break;
 					} else if (end - p >= need) {
 						p += sprintf (p, "%s=%s%s",
@@ -703,10 +705,8 @@ http_request (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
 		}
 		if (len > 0 && post_buf) {
 			long size = post_buf->BufLength;
-			if (end - p < (long)strlen (post_buf->ContentType) + 64) {
-				len = req_flush (sock, buffer, &p);
-			}
-			if (len > 0) {
+			if ((len = req_room (sock, buffer, &p, end,
+			                     (long)strlen (post_buf->ContentType) + 64)) > 0) {
 				p += sprintf (p,
 				              "Content-type: %s\r\n"
 				              "Content-length: %li\r\n\r\n",
@@ -723,10 +723,7 @@ http_request (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
 		 * the Content-length just promised.
 		*/
 		} else if (len > 0) {
-			if (end - p < 3) {
-				len = req_flush (sock, buffer, &p);
-			}
-			if (len > 0) {
+			if ((len = req_room (sock, buffer, &p, end, 3)) > 0) {
 				p = strchr (strcpy (p, "\r\n"), '\0');
 			}
 		}
@@ -771,7 +768,7 @@ http_reply (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
 	long   n;
 	
 	while (left) {
-		n = inet_recv (sock, ln_end, (left <= blk_size ? left : blk_size));
+		n = http_recv (sock, ln_end, (left <= blk_size ? left : blk_size));
 		
 		if (n < 0) { /* connection broken */
 			if (!reply) {
@@ -806,7 +803,6 @@ http_reply (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
 		
 		} else {
 			hdr->Since = 0;
-			http_heard = clock();
 			ln_brk  = memchr (ln_end, '\n', n);
 			ln_end += n;
 			left   -= n;
