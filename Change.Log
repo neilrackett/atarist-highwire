@@ -3,6 +3,9 @@ Changes in V. 0.4.9
   - the 68040 build is gone: an 040 runs the 68030 builds, highwire.03F
     with its FPU or highwire.030 without, while highwire.060 is still
     the one for a 68060
+  - logging, to a file or the console, writes each line at once: every
+    piece of a line was a write of its own, and under TOS each of those
+    cost about an eighth of a second on an 8 MHz ST
 
 Changes in V. 0.4.8
 
