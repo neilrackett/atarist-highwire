@@ -22,6 +22,9 @@ Changes in V. 0.4.9
     minute, where each picture on a page from it waited on the resolver
   - a request goes out in one piece instead of up to a dozen, each of
     which could wait on the server to acknowledge the one before
+  - the cache index is added to as files are downloaded instead of being
+    written out whole each time, which once the cache is full took 1.9
+    seconds a download on a Mega STE
 
 Changes in V. 0.4.8
 
