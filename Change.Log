@@ -12,6 +12,12 @@ Changes in V. 0.4.9
   - while a page loads the status bar is drawn at most twice a second,
     where each image redrew it several times: on a page of 40 small
     images that took 14 of its 65 seconds on a Mega STE
+  - a picture used a second time at a size the page had not given no
+    longer repaints the whole window, which its relayout repaints anyway:
+    with the status bar, that page now loads in 47 seconds instead of 65
+    on a Mega STE, and in 7.6 instead of 15.6 on a TT
+  - the scroll bar keeps up when pictures arriving below the part shown
+    make the page longer, and its arrow is no longer redrawn a pixel out
 
 Changes in V. 0.4.8
 

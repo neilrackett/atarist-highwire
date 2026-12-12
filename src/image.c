@@ -496,7 +496,9 @@ static int  rt_fires       = 0;
 static void
 reflow_run (FRAME frame)
 {
-	GRECT  rec;
+	GRECT  rec, area;
+	struct slider vbar, hbar;
+	BOOL   part = FALSE;
 	time_t t;
 	int    n    = reflow_count;
 
@@ -514,8 +516,11 @@ reflow_run (FRAME frame)
 		return;
 	}
 #endif
-	rec = frame->Container->Area;
-	t   = clock();
+	rec   = frame->Container->Area;
+	area  = frame->clip;
+	vbar  = frame->v_bar;
+	hbar  = frame->h_bar;
+	t     = clock();
 	reflow_frame = NULL;
 	reflow_count = 0;
 
@@ -525,18 +530,45 @@ reflow_run (FRAME frame)
 	/* Layout is top down, so nothing above the topmost line that asked for
 	 * this batch has moved: repaint from there, not the whole window.  On
 	 * the Mega STE the full repaint was costing a batch half as much again
-	 * as the recalculation itself.
+	 * as the recalculation itself.  Unless a scroll bar came or went, which
+	 * moves everything.
 	*/
-	if (reflow_top > 0) {
+	if (reflow_top > 0 &&
+	    area.g_w == frame->clip.g_w && area.g_h == frame->clip.g_h) {
 		long y = reflow_top + frame->clip.g_y - frame->v_bar.scroll;
 		if (y > rec.g_y + rec.g_h) {
 			rec.g_h = 0;              /* everything affected is scrolled away */
+			part    = TRUE;
 		} else if (y > rec.g_y) {
 			rec.g_h -= (WORD)(y - rec.g_y);
 			rec.g_y  = (WORD)y;
+			part     = TRUE;
 		}
 	}
+	/* The scroll bars are drawn with what they border, so a partial repaint
+	 * would miss a slider moved above it or cut through an arrow, whose lines
+	 * the VDI then clips a pixel out of true.  The right one is left out of
+	 * the repaint and done whole if it changed; the bottom one is in it.
+	*/
+	if (part && frame->v_bar.on) {
+		rec.g_w = frame->clip.g_x + frame->clip.g_w - rec.g_x;
+	}
 	if (rec.g_h > 0) {
+		containr_notify (frame->Container, HW_PageUpdated, &rec);
+	} else if (frame->h_bar.on
+	           && (frame->h_bar.pos != hbar.pos || frame->h_bar.size != hbar.size)) {
+		rec.g_x = frame->clip.g_x;
+		rec.g_y = frame->clip.g_y + frame->clip.g_h;
+		rec.g_w = frame->clip.g_w;
+		rec.g_h = scroll_bar_width;
+		containr_notify (frame->Container, HW_PageUpdated, &rec);
+	}
+	if (part && frame->v_bar.on
+	    && (frame->v_bar.pos != vbar.pos || frame->v_bar.size != vbar.size)) {
+		rec.g_x = frame->clip.g_x + frame->clip.g_w;
+		rec.g_y = frame->clip.g_y;
+		rec.g_w = scroll_bar_width;
+		rec.g_h = frame->clip.g_h;
 		containr_notify (frame->Container, HW_PageUpdated, &rec);
 	}
 
@@ -880,7 +912,9 @@ image_job (void * arg, long invalidated)
 	t_mark = clock();
 	if (!cached) {
 		containr_notify (frame->Container, HW_ImgEndLoad, clip);
-	} else if (img->u.Data) {
+	} else if (img->u.Data && clip) {
+		/* without a clip this repainted the whole window, for a reflow that
+		 * repaints it again anyway */
 		containr_notify (frame->Container, HW_PageUpdated, clip);
 	}
 	t_draw = clock() - t_mark;
