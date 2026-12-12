@@ -35,6 +35,11 @@ Changes in V. 0.4.9
     after 98 seconds instead of 130 on a Mega STE
   - pictures go onto a 16-colour screen in three quarters of the time,
     which brings that page down to 5.1 seconds on a TT
+  - when pictures arriving change a page, the paragraphs they leave alone
+    keep their lines, and a page that had the vertical scroll bar is laid
+    out for it first, rather than at full width and then again: each of
+    those relayouts takes half the time, and that page loads in 26
+    seconds on a Mega STE
 
 Changes in V. 0.4.8
 
