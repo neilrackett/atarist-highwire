@@ -33,6 +33,8 @@ Changes in V. 0.4.9
     page's pictures are asked for up to four at a time: from a server
     0.3 seconds away, the last of that page's pictures was asked for
     after 98 seconds instead of 130 on a Mega STE
+  - pictures go onto a 16-colour screen in three quarters of the time,
+    which brings that page down to 5.1 seconds on a TT
 
 Changes in V. 0.4.8
 
