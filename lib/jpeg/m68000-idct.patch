@@ -1,0 +1,37 @@
+HighWire: every multiply in libjpeg 8d's inverse DCTs as a 16x16 one, which
+the 68000 has in hardware, when built with -DSHORTxSHORT_32.  See lib/README.md.
+
+--- jpeg-8d.orig/jidctfst.c
++++ jpeg-8d/jidctfst.c
+@@ -116,7 +116,11 @@
+  * descale to yield a DCTELEM result.
+  */
+ 
++#if BITS_IN_JSAMPLE == 8
++#define MULTIPLY(var,const)  ((DCTELEM) DESCALE(MULTIPLY16C16(var,const), CONST_BITS))
++#else
+ #define MULTIPLY(var,const)  ((DCTELEM) DESCALE((var) * (const), CONST_BITS))
++#endif
+ 
+ 
+ /* Dequantize a coefficient by multiplying it by the multiplier-table
+@@ -126,7 +130,7 @@
+  */
+ 
+ #if BITS_IN_JSAMPLE == 8
+-#define DEQUANTIZE(coef,quantval)  (((IFAST_MULT_TYPE) (coef)) * (quantval))
++#define DEQUANTIZE(coef,quantval)  MULTIPLY16V16(coef,quantval)
+ #else
+ #define DEQUANTIZE(coef,quantval)  \
+ 	DESCALE((coef)*(quantval), IFAST_SCALE_BITS-PASS1_BITS)
+--- jpeg-8d.orig/jidctint.c
++++ jpeg-8d/jidctint.c
+@@ -160,7 +160,7 @@
+  * are 16 bits or less, so either int or short multiply will work.
+  */
+ 
+-#define DEQUANTIZE(coef,quantval)  (((ISLOW_MULT_TYPE) (coef)) * (quantval))
++#define DEQUANTIZE(coef,quantval)  MULTIPLY16V16(coef,quantval)
+ 
+ 
+ /*

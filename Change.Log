@@ -40,6 +40,11 @@ Changes in V. 0.4.9
     out for it first, rather than at full width and then again: each of
     those relayouts takes half the time, and that page loads in 26
     seconds on a Mega STE
+  - JPEG pictures decode in 15-20% less time on a 68000, and in up to a
+    third less with highwire.030: libjpeg's inverse DCT uses the
+    processor's own 16-bit multiply instead of a 32-bit one done in
+    software, so a 320x240 picture takes 7.9 seconds instead of 9.3 on a
+    Mega STE
 
 Changes in V. 0.4.8
 
