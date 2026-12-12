@@ -1,3 +1,9 @@
+Changes in V. 0.4.9
+
+  - the 68040 build is gone: an 040 runs the 68030 builds, highwire.03F
+    with its FPU or highwire.030 without, while highwire.060 is still
+    the one for a 68060
+
 Changes in V. 0.4.8
 
   - transparent PNGs are drawn over the page instead of over the colours

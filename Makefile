@@ -56,6 +56,11 @@ endif
 # the second one is just a relink.  dist ships both: highwire.030 runs on any
 # 030, highwire.03F is the faster one for a TT or a Falcon with a 68882.
 #
+# They serve the 040 too, which has everything 030 code uses.  The 060 does
+# not: tuned for anything short of it, gcc divides by constants with 64-bit
+# multiplies, which the 060 has to emulate -- once a pixel in the dither.
+# Tuning for it instead makes multiplies look cheap and costs an 030 about 6%.
+#
 ifeq ($(CPU),68030)
 FPU ?= 0
 else
@@ -206,7 +211,6 @@ $(BUILDDIR)/$(TARGET) $(DISTDIR)/$(TARGET): $(OBJS)
 000: ; $(MAKE) CPU=68000
 030: ; $(MAKE) CPU=68030
 03f: ; $(MAKE) CPU=68030 FPU=1
-040: ; $(MAKE) CPU=68040
 060: ; $(MAKE) CPU=68020-60
 v4e: ; $(MAKE) CPU=5475
 
@@ -230,8 +234,6 @@ dist::
 	mv $(BUILDDIR)/$(TARGET) $(DISTDIR)/highwire.030
 	$(MAKE) CPU=68030 FPU=1 $(BUILDDIR)/$(TARGET)
 	mv $(BUILDDIR)/$(TARGET) $(DISTDIR)/highwire.03F
-	$(MAKE) CPU=68040 $(BUILDDIR)/$(TARGET)
-	mv $(BUILDDIR)/$(TARGET) $(DISTDIR)/highwire.040
 	$(MAKE) CPU=68020-60 $(BUILDDIR)/$(TARGET)
 	mv $(BUILDDIR)/$(TARGET) $(DISTDIR)/highwire.060
 	$(MAKE) CPU=5475 $(BUILDDIR)/$(TARGET)
