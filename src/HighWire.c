@@ -364,6 +364,7 @@ load_sampleovl();
 		if (multi_in.emi_flags & MU_TIMER) {
 			schedule (1);
 		}
+		hwWind_flushInfo();
 	}
 
 	/* Now the C library calls highwire_ex(). */

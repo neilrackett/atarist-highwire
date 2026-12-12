@@ -9,6 +9,9 @@ Changes in V. 0.4.9
   - dates from servers, cookies and the cache are worked out directly
     rather than through the C library, which under TOS took about an
     eighth of a second on an 8 MHz ST for each
+  - while a page loads the status bar is drawn at most twice a second,
+    where each image redrew it several times: on a page of 40 small
+    images that took 14 of its 65 seconds on a Mega STE
 
 Changes in V. 0.4.8
 

@@ -12,6 +12,10 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include <time.h>
+#ifndef CLK_TCK
+#   define CLK_TCK     CLOCKS_PER_SEC
+#endif
 #include <gem.h>
 #include <cflib.h>
 
@@ -414,6 +418,8 @@ new_hwWind (const char * name, const char * url, BOOL topNbot)
 	This->isBusy   = 0;
 	This->isDone   = 0;
 	This->loading  = 0;
+	This->IbarDue  = FALSE;
+	This->IbarTime = 0;
 	This->Location = NULL;
 	This->Pane     = new_containr (NULL);
 	This->Active   = NULL;
@@ -790,9 +796,12 @@ hwWind_setHSInfo (HwWIND This, const char * info)
 	vs_clip_off (vdi_handle);
 }
 
-/*============================================================================*/
-void
-hwWind_setInfo (HwWIND This, const char * info, BOOL statNinfo)
+/*----------------------------------------------------------------------------*/
+/* Stores the text and shows it where the AES does; returns it if it goes in
+ * our own info bar, which is left to the caller.
+ */
+static const char *
+set_info (HwWIND This, const char * info, BOOL statNinfo)
 {
 	if (statNinfo) {
 		if (info && *info) {
@@ -826,8 +835,56 @@ hwWind_setInfo (HwWIND This, const char * info, BOOL statNinfo)
 		if (wind_kind & (LFARROW|HSLIDE)) {
 			hwWind_setHSInfo(This, info);
 		} else if (This->IbarH) {
-			draw_infobar (This, NULL, info);
+			return info;
 		}
+	}
+	return NULL;
+}
+
+/*============================================================================*/
+void
+hwWind_setInfo (HwWIND This, const char * info, BOOL statNinfo)
+{
+	if ((info = set_info (This, info, statNinfo)) != NULL) {
+		draw_infobar (This, NULL, info);
+	}
+}
+
+/*----------------------------------------------------------------------------*/
+/* While a page loads each image notifies the window several times, and every
+ * notice redrew the info bar: 27 ms on an 8 MHz ST, which on a page of many
+ * small images came to more than decoding them.  So while busy it is drawn at
+ * most twice a second, the rest by hwWind_flushInfo(), and at once when idle.
+ */
+#define IBAR_TICKS (CLK_TCK /2)
+
+static void
+ibar_update (HwWIND This)
+{
+	long now = clock();
+	if (!This->isBusy || now - This->IbarTime >= IBAR_TICKS) {
+		This->IbarDue  = FALSE;
+		This->IbarTime = now;
+		draw_infobar (This, NULL, (*This->Info ? This->Info : This->Stat));
+	} else {
+		This->IbarDue = TRUE;
+	}
+}
+
+/*============================================================================*/
+void
+hwWind_flushInfo (void)
+{
+	HwWIND wind = hwWind_Top;
+	while (wind) {
+		if (wind->IbarDue) {
+			if (wind->Base.isIcon) {
+				wind->IbarDue = FALSE;
+			} else {
+				ibar_update (wind);
+			}
+		}
+		wind = hwWind_Next (wind);
 	}
 }
 
@@ -1990,7 +2047,7 @@ wnd_hdlr (HW_EVENT event, long arg, CONTAINR cont, const void * gen_ptr)
 				wind->Location = location_share (u.loc);
 				hwWind_setName (wind, buf);
 			} else {
-				hwWind_setInfo (wind, buf, TRUE);
+				set_info (wind, buf, TRUE);
 			}
 		}
 		goto case_HW_ActivityBeg;
@@ -2001,7 +2058,8 @@ wnd_hdlr (HW_EVENT event, long arg, CONTAINR cont, const void * gen_ptr)
 				break;
 			}
 		case HW_SetInfo:
-			hwWind_setInfo (wind, gen_ptr, TRUE);
+			set_info (wind, gen_ptr, TRUE);
+			progress = TRUE;
 			break;
 		
 		case HW_PageFinished: {
@@ -2043,7 +2101,7 @@ wnd_hdlr (HW_EVENT event, long arg, CONTAINR cont, const void * gen_ptr)
 		goto case_HW_ActivityEnd;
 			
 		case HW_ImgBegLoad:
-			hwWind_setInfo (wind, gen_ptr, TRUE);
+			set_info (wind, gen_ptr, TRUE);
 			goto case_HW_ActivityBeg;
 		
 		case HW_ImgEndLoad:
@@ -2076,7 +2134,7 @@ wnd_hdlr (HW_EVENT event, long arg, CONTAINR cont, const void * gen_ptr)
 			                 ? *(const long *)gen_ptr : 1);
 			if (wind->isDone >= wind->isBusy) {
 				wind->isDone = wind->isBusy = 0;
-				hwWind_setInfo (wind, "", TRUE);
+				set_info (wind, "", TRUE);
 				if (wind->Base.isIcon) {
 					hwWind_redraw (wind, NULL); /* update icon */
 				} else {
@@ -2094,7 +2152,7 @@ wnd_hdlr (HW_EVENT event, long arg, CONTAINR cont, const void * gen_ptr)
 	}
 	
 	if (progress && !wind->Base.isIcon && wind->IbarH) {
-		draw_infobar (wind, NULL, (*wind->Info ? wind->Info : wind->Stat));
+		ibar_update (wind);
 	}
 }
 
