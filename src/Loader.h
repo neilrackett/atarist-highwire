@@ -43,6 +43,9 @@ typedef struct s_loader {
 	/* */
 	BOOL   rdChunked;  /* whether the data can't be received in one block */
 	short  rdSocket;   /* handle for remote connection */
+	BOOL   rdConn;     /* whether it is counted as one the loaders hold */
+	BOOL   rdAuth;     /* whether the request carries AuthBasic */
+	struct s_http_hdr * rdHdr; /* the reply header while it is read */
 	size_t rdLeft;     /* number of bytes to complete the current data chunk */
 	char * rdDest;     /* pointer to write received data */
 	size_t rdTlen;     /* remaining bytes in rdTemp */

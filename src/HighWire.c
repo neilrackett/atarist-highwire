@@ -362,7 +362,7 @@ load_sampleovl();
 			window_evKeybrd (out.emo_kreturn, out.emo_kmeta);
 		}
 		if (multi_in.emi_flags & MU_TIMER) {
-			schedule (1);
+			schedule (-1);
 		}
 		hwWind_flushInfo();
 	}

@@ -25,6 +25,8 @@
 
 static LOCATION proxy = NULL;
 
+long http_heard = 0;
+
 extern int __mint; /* MiNTLib: the MiNT version, 0 under TOS */
 
 
@@ -485,26 +487,12 @@ req_flush (int sock, char * buf, char ** p)
 	*p = buf;
 	return (n > 0 ? n : n < 0 ? n : -1);
 }
-#endif
 
-/*============================================================================*/
-#ifdef USE_INET
-short
-http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
-             short * keep_alive, long tout_msec,
-             LOCATION referer, const char * auth, POSTDATA post_buf)
+/*----------------------------------------------------------------------------*/
+/* Ready for a reply header: what was read of one before is forgotten. */
+static void
+hdr_start (HTTP_HDR * hdr)
 {
-	static char buffer[4096];
-	size_t left  = sizeof(buffer) -4;
-	int    reply = 0;
-	
-	clock_t timeout = 0;
-	
-	char * ln_beg = buffer, * ln_end = ln_beg, * ln_brk = NULL;
-	
-	const char * name = NULL;
-	int sock;
-	
 	hdr->Version  = 0x0000;
 	hdr->SrvrDate = -1;
 	hdr->Modified = -1;
@@ -515,23 +503,34 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 	hdr->Chunked  = FALSE;
 	hdr->Realm    = NULL;
 	hdr->Rdir     = NULL;
-	hdr->Head     = buffer;
-	buffer[sizeof(buffer) -1] = '\0';
+	hdr->Head     = hdr->Buffer;
+	hdr->Tail     = hdr->Buffer + sizeof(hdr->Buffer) -1;
+	hdr->Tlen     = 0;
+	hdr->Reply    = 0;
+	hdr->Left     = sizeof(hdr->Buffer) -4;
+	hdr->LnBeg    = hdr->LnEnd = hdr->Buffer;
+	hdr->Since    = 0;
+	hdr->Buffer[sizeof(hdr->Buffer) -1] = '\0';
+}
+
+/*============================================================================*/
+/* Connects and sends the request: 0 and the socket in *p_sock when that went,
+ * otherwise the error, described in hdr->Head.  http_reply() then reads the
+ * answer.
+*/
+short
+http_request (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
+              LOCATION referer, const char * auth, POSTDATA post_buf)
+{
+	char       * buffer = hdr->Buffer;
+	const char * name   = NULL;
+	int          sock;
 	
-	if (keep_alive && *keep_alive >= 0) {
-		while (hdr->Tlen > 0 && isspace (*hdr->Tail)) {
-			hdr->Tlen--;
-			hdr->Tail++;
-		}
-		if (hdr->Tlen > 0) {
-			memcpy (buffer, hdr->Tail, hdr->Tlen);
-			ln_beg = ln_end += hdr->Tlen;
-			left            -= hdr->Tlen;
-		}
-		sock = *keep_alive;
+	hdr_start (hdr);
+	*p_sock = -1;
 	
-	} else if ((sock = proxy ? location_open (proxy, NULL)
-	                         : location_open (loc, &name)) < 0) {
+	if ((sock = proxy ? location_open (proxy, NULL)
+	                  : location_open (loc, &name)) < 0) {
 		UWORD hlen;
 		const char * host = location_Host ((proxy ? proxy : loc), &hlen);
 		if (sock == -ETIMEDOUT) {
@@ -558,9 +557,9 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 	
 	} else {
 		const char rest[] = " HTTP/1.1\r\n";
-		const char * meth = (!keep_alive ? "HEAD " : post_buf ? "POST " : "GET ");
+		const char * meth = (post_buf ? "POST " : "GET ");
 		char       * p    = strchr (strcpy (buffer, meth), '\0');
-		char       * end  = buffer + sizeof(buffer);
+		char       * end  = buffer + sizeof(hdr->Buffer);
 		long         len  = 1;
 		size_t       n;
 		if (proxy) {
@@ -578,7 +577,7 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 				p += sprintf (p, ":%u", (unsigned)port);
 			}
 		}
-		n = sizeof(buffer) - (p - buffer) - sizeof(rest);
+		n = sizeof(hdr->Buffer) - (p - buffer) - sizeof(rest);
 		n = location_PathFile (loc, p, n);
 		p = strchr (strcpy (p + n, rest), '\0');
 		
@@ -750,20 +749,32 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			return (short)len;
 		}
 	}
-	hdr->Tail = buffer + sizeof(buffer) -1;
-	hdr->Tlen = 0;
+	*p_sock = sock;
+	return 0;
+}
+
+/*============================================================================*/
+/* Reads what has come of the reply header to the request http_request() sent,
+ * without waiting for more: 0 while it is not all there, then the reply code,
+ * or the error, described in hdr->Head.  The socket is closed and *p_sock -1
+ * after an error, and left for the body otherwise.
+*/
+short
+http_reply (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
+            size_t blk_size, long tout_msec)
+{
+	char * buffer = hdr->Buffer;
+	char * ln_beg = hdr->LnBeg, * ln_end = hdr->LnEnd, * ln_brk = NULL;
+	size_t left   = hdr->Left;
+	int    reply  = hdr->Reply;
+	int    sock   = *p_sock;
+	long   n;
 	
-	tout_msec = (tout_msec * CLK_TCK) /1000; /* align to clock ticks */
-	do {
-		long n = inet_recv (sock, ln_end, (left <= blk_size ? left : blk_size));
+	while (left) {
+		n = inet_recv (sock, ln_end, (left <= blk_size ? left : blk_size));
 		
 		if (n < 0) { /* connection broken */
-			if (reply) {
-				ln_brk = ln_end;   /* seems to be a wonky server */
-				*(ln_end++) = '\n';
-				*(ln_end++) = '\n';
-				*(ln_end)   = '\0';
-			} else {
+			if (!reply) {
 				reply = (short)n;
 			}
 			inet_close (sock);
@@ -771,24 +782,31 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			break;
 		
 		} else if (!n) { /* no data available yet */
+			/* Only a stall of all connections counts: a proxy may hold back
+			 * this reply while it fetches the others first. */
 			clock_t clk = clock();
-			if (!timeout) {
-				timeout = clk;
-				continue;
-			} else if ((clk -= timeout) < tout_msec) {
-				continue;
+			if (!hdr->Since) {
+				hdr->Since = clk;
+			} else if (clk - (http_heard > hdr->Since ? http_heard : hdr->Since)
+			           >= (tout_msec * CLK_TCK) /1000) {
+				clk -= hdr->Since;
+				clk *= 1000 / CLK_TCK;
+				sprintf (buffer, "Header %s %i.%03i sec.\n",
+				         (reply ? "stalled" : "timeout"),
+				         (int)(clk /1000), (int)(clk % 1000));
+				inet_close (sock);
+				*p_sock = -1;
+				return -ETIMEDOUT;
 			}
-			/* else timed out */
-			clk *= 1000 / CLK_TCK;
-			sprintf (buffer, "Header %s %i.%03i sec.\n", 
-			         (reply ? "stalled" : "timeout"),
-			         (int)(clk /1000), (int)(clk % 1000));
-			inet_close (sock);
-			sock = -1;
-			return -ETIMEDOUT;
+			hdr->LnBeg = ln_beg;
+			hdr->LnEnd = ln_end;
+			hdr->Left  = left;
+			hdr->Reply = reply;
+			return 0;
 		
 		} else {
-			timeout = 0;
+			hdr->Since = 0;
+			http_heard = clock();
 			ln_brk  = memchr (ln_end, '\n', n);
 			ln_end += n;
 			left   -= n;
@@ -799,6 +817,7 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			}
 		}
 		
+	parse:
 		if (!reply) {
 			unsigned int major, minor;
 			hdr->LoclDate = http_now();
@@ -847,9 +866,33 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			n      = ln_end - ln_beg +1;
 			ln_brk = (n ? memchr (ln_beg, '\n', n) : NULL);
 		}
-	} while (left);
+		
+		if (!left && reply == 100) { /* Continue: the real one follows */
+			const char * tail = hdr->Tail;
+			size_t       tlen = hdr->Tlen;
+			while (tlen > 0 && isspace (*tail)) {
+				tlen--;
+				tail++;
+			}
+			hdr_start (hdr);
+			memmove (buffer, tail, tlen);
+			ln_beg = buffer;
+			ln_end = buffer + tlen;
+			*ln_end = '\0';
+			left   = hdr->Left - tlen;
+			reply  = 0;
+			if (tlen && (ln_brk = memchr (ln_beg, '\n', tlen)) != NULL) {
+				goto parse;
+			}
+		}
+	}
 	
 	if (reply <= 0) {
+		if (!reply) { /* a buffer full without a line */
+			reply = -1;
+			inet_close (sock);
+			sock = -1;
+		}
 		if (reply == -ECONNRESET) {
 			strcpy (buffer, "<b>Connection reset by peer</b><p><font size=\"2\">"
 			        "The server hung up before saying anything.</font>");
@@ -870,13 +913,7 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 	if (hdr->SrvrDate <= 0) {
 		hdr->SrvrDate = (hdr->Modified > 0 ? hdr->Modified : hdr->LoclDate);
 	}
-	
-	if (keep_alive) { /* keep_alive */
-		*keep_alive = sock;
-	
-	} else {
-		inet_close (sock);
-	}
+	*p_sock = sock;
 	return reply;
 }
 #endif /* USE_INET */

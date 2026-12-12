@@ -29,6 +29,10 @@ Changes in V. 0.4.9
     about a quarter of the time: that page of 40 small images now loads
     in 28 seconds instead of 47 on a Mega STE, and in 6.3 instead of 7.6
     on a TT
+  - while a server takes its time to answer, the rest goes on, and a
+    page's pictures are asked for up to four at a time: from a server
+    0.3 seconds away, the last of that page's pictures was asked for
+    after 98 seconds instead of 130 on a Mega STE
 
 Changes in V. 0.4.8
 

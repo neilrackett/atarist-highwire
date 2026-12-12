@@ -15,6 +15,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <ctype.h>
+#include <time.h>
 
 #include <gem.h>
 
@@ -86,6 +87,35 @@ static int loader_job  (void * arg, long invalidated);
 static int header_job  (void * arg, long invalidated);
 static int receive_job (void * arg, long invalidated);
 static int generic_job (void * arg, long invalidated);
+
+#ifdef USE_INET
+/* The connections the loaders hold.  A page's objects open no more than
+ * NET_CONNS between them, as a browser keeps to a few per server. */
+#define NET_CONNS 4
+static short net_conns = 0;
+
+static void
+conn_open (LOADER loader, short sock)
+{
+	loader->rdSocket = sock;
+	loader->rdConn   = TRUE;
+	net_conns++;
+}
+
+/* Closes the loader's socket if it still has one, and counts it no more. */
+static void
+conn_close (LOADER loader)
+{
+	if (loader->rdSocket >= 0) {
+		inet_close (loader->rdSocket);
+		loader->rdSocket = -1;
+	}
+	if (loader->rdConn) {
+		loader->rdConn = FALSE;
+		net_conns--;
+	}
+}
+#endif /* USE_INET */
 
 
 /*----------------------------------------------------------------------------*/
@@ -355,6 +385,9 @@ new_loader (LOCATION loc, CONTAINR target, BOOL lookup)
 	/* */
 	loader->rdChunked = FALSE;
 	loader->rdSocket  = -1;
+	loader->rdConn    = FALSE;
+	loader->rdAuth    = FALSE;
+	loader->rdHdr     = NULL;
 	loader->rdLeft    = 0;
 	loader->rdDest    = NULL;
 	loader->rdTlen    = 0;
@@ -406,8 +439,9 @@ delete_loader (LOADER * p_loader)
 		containr_notify (loader->Target, HW_ActivityEnd, NULL);
 
 #ifdef USE_INET
-		if (loader->rdSocket >= 0) {
-			inet_close (loader->rdSocket);
+		conn_close (loader);
+		if (loader->rdHdr) {
+			free (loader->rdHdr);
 		}
 #endif /* USE_INET */
 		if (loader->rdList) {
@@ -614,6 +648,7 @@ chunked_job (void * arg, long invalidated)
 				               sizeof (loader->rdTemp) - loader->rdTlen);
 
 				if (n > 0) {
+					http_heard = clock();
 					loader->rdTlen += n;
 					if (loader->rdTlen > 2) {
 						data = memchr (loader->rdTemp +2, '\n', loader->rdTlen -2);
@@ -622,8 +657,7 @@ chunked_job (void * arg, long invalidated)
 
 					/* check for connection termination */
 					if (n == -ECONNRESET) {
-						inet_close (loader->rdSocket);
-						loader->rdSocket = -1;
+						conn_close (loader);
 						loader->rdLeft   = 0;
 						break;
 					}
@@ -747,11 +781,11 @@ receive_job (void * arg, long invalidated)
 		int  r = JOB_AGED;
 
 		if (n < 0) { /* no more data available */
-			inet_close (loader->rdSocket);
-			loader->rdSocket = -1;
+			conn_close (loader);
 			loader->rdLeft   = 0;
 		
 		} else if (n) {
+			http_heard = clock();
 			loader->rdDest   += n;
 			loader->rdLeft   -= n;
 			loader->DataFill += n;
@@ -776,10 +810,7 @@ receive_job (void * arg, long invalidated)
 	}
 	/* else download finished */
 	
-	if (loader->rdSocket >= 0) {
-		inet_close (loader->rdSocket);
-		loader->rdSocket   = -1;
-	}
+	conn_close (loader);
 	if (loader->Data) {
 		char * p = loader->Data + loader->DataFill;
 		*(p++) = '\0';
@@ -811,21 +842,72 @@ receive_job (void * arg, long invalidated)
 
 /*~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~*/
 #ifdef USE_INET
+/* Whether the loader takes the cache entry for what it fetches. */
+#define CACHE_LK(loader) (!(loader)->PostBuf && \
+                          ((loader)->Target || !(loader)->SuccJob))
+
+static int request_job (void * arg, long invalidated);
+static int reply_job   (void * arg, long invalidated);
+
+/*----------------------------------------------------------------------------*/
+static void
+hdr_free (LOADER loader)
+{
+	if (loader->rdHdr) {
+		free (loader->rdHdr);
+		loader->rdHdr = NULL;
+	}
+}
+
+/*----------------------------------------------------------------------------*/
+/* A loader dropped while it requests: its cache entry goes too. */
+static int
+request_drop (LOADER loader, long invalidated)
+{
+	if (CACHE_LK(loader)) {
+		cache_abort (loader->Location);
+	}
+	hdr_free (loader);
+	if (loader->SuccJob) {
+		(*loader->SuccJob)(loader, invalidated);
+	} else {
+		delete_loader (&loader);
+	}
+	return JOB_DONE;
+}
+
+/*----------------------------------------------------------------------------*/
+/* The request failed: the error text, from hdr, for the page or the object.
+*/
+static int
+request_fail (LOADER loader, short reply, const char * text)
+{
+	conn_close (loader);
+	if (CACHE_LK(loader)) {
+		cache_abort (loader->Location);
+	}
+	/* The error texts carry markup for a small description under the title,
+	 * and anything without markup reads the same either way.
+	*/
+	loader->Error    = reply;
+	loader->MimeType = MIME_TXT_HTML;
+	loader->Data     = strdup (text);
+	hdr_free (loader);
+	
+	if (loader->SuccJob) {
+		(*loader->SuccJob)(loader, 0);
+	} else {
+		start_parser (loader);
+	}
+	return JOB_DONE;
+}
+
+/*----------------------------------------------------------------------------*/
 static int
 header_job (void * arg, long invalidated)
 {
 	LOADER   loader = arg;
 	LOCATION loc    = loader->Location;
-	
-	const char * host = NULL;
-	HTTP_HDR     hdr;
-	short        sock = -1;
-	short        reply;
-	char       * auth = NULL;
-	
-	BOOL hdr_only = (!loader->Target && loader->SuccJob);
-	BOOL cache_lk = (!loader->PostBuf && !hdr_only);
-#define CACHE_ABORT(loc)   { if (cache_lk) cache_abort (loc); }
 	
 	if (invalidated) {
 		if (loader->SuccJob) {
@@ -836,7 +918,7 @@ header_job (void * arg, long invalidated)
 		return JOB_DONE;
 	}
 	
-	if (cache_lk) switch (CResultDsk (cache_exclusive (loc))) {
+	if (CACHE_LK(loader)) switch (CResultDsk (cache_exclusive (loc))) {
 		
 		case CR_BUSY:
 		/*	printf ("header_job(%s): cache busy\n", loc->FullName);*/
@@ -867,104 +949,166 @@ header_job (void * arg, long invalidated)
 				return header_job (arg, (long)loader->Target); /* invalidate */
 			}
 		} /*break;*/
-	}	
-	
-	/* Connect to host
+	}
+	/* The cache entry is this loader's now, so from here on it is the job
+	 * that sends the request which runs again.
 	*/
+	loader->rdAuth = FALSE;
+	if (request_job (arg, 0) != JOB_DONE) {
+		sched_insert (request_job, arg, (long)loader->Target, 0);
+	}
+	return JOB_DONE;
+}
+
+/*----------------------------------------------------------------------------*/
+/* Connects and sends the request.  The objects of a page share NET_CONNS
+ * connections, so that its images queue here rather than at the server.
+*/
+static int
+request_job (void * arg, long invalidated)
+{
+	LOADER   loader = arg;
+	LOCATION loc    = loader->Location;
+	short    sock, reply;
+	
+	if (invalidated) {
+		return request_drop (loader, invalidated);
+	}
+	if (loader->Target && loader->SuccJob && net_conns >= NET_CONNS) {
+		return JOB_KEEP;
+	}
+	if (!loader->rdHdr && (loader->rdHdr = malloc (sizeof (HTTP_HDR))) == NULL) {
+		return request_fail (loader, -ENOMEM,
+		                     "<b>Out of memory</b><p><font size=\"2\">"
+		                     "There was none left to send the request.</font>");
+	}
 	if (loader->Target) {
-		if ((host = location_Host (loc, NULL)) != NULL && !*host) host = NULL;
+		const char * host = location_Host (loc, NULL);
+		if (host && *host) {
+			char buf[300];
+			sprintf (buf, "Connecting: %.*s", (int)(sizeof(buf) -13), host);
+			containr_notify (loader->Target, HW_SetInfo, buf);
+		}
 	}
-	if (host) {
-		char buf[300];
-		sprintf (buf, "Connecting: %.*s", (int)(sizeof(buf) -13), host);
-		containr_notify (loader->Target, HW_SetInfo, buf);
+	reply = http_request (loc, loader->rdHdr, &sock, loader->Referer,
+	                      (loader->rdAuth ? loader->AuthBasic : NULL),
+	                      loader->PostBuf);
+	if (!reply) {
+		conn_open (loader, sock);
+		sched_insert (reply_job, loader, (long)loader->Target, PRIO_RECIVE);
+		return JOB_DONE;
 	}
-	while(1) { /* authorization loop */
-		do {
-			long tout = (loader->SuccJob ? hdr_tout_gfx : hdr_tout_doc);
-			reply = http_header (loc, &hdr, sizeof (loader->rdTemp) -2,
-			                     &sock, tout, loader->Referer, auth, loader->PostBuf);
-		} while (reply == 100);
-		
-		if (reply == -ECONNRESET || reply == -ETIMEDOUT) {
-			if (loader->Retry) {
+	if ((reply == -ECONNRESET || reply == -ETIMEDOUT) && loader->Retry) {
+		loader->Retry--;
+		return JOB_KEEP; /* try connecting later */
+	}
+	if (reply == -35/*EMFILE*/) {
+		return JOB_KEEP; /* too many open connections yet, try again later */
+	}
+	return request_fail (loader, reply, loader->rdHdr->Head);
+}
+
+/*----------------------------------------------------------------------------*/
+/* Reads the reply header as it comes, and starts on what it says. */
+static int
+reply_job (void * arg, long invalidated)
+{
+	LOADER     loader = arg;
+	LOCATION   loc    = loader->Location;
+	HTTP_HDR * hdr    = loader->rdHdr;
+	short      reply;
+	
+	BOOL hdr_only = (!loader->Target && loader->SuccJob);
+	BOOL cache_lk = CACHE_LK(loader);
+#define CACHE_ABORT(loc)   { if (cache_lk) cache_abort (loc); }
+	
+	if (invalidated) {
+		return request_drop (loader, invalidated);
+	}
+	
+	reply = http_reply (loc, hdr, &loader->rdSocket, sizeof (loader->rdTemp) -2,
+	                    (loader->SuccJob ? hdr_tout_gfx : hdr_tout_doc));
+	if (!reply) {
+		return JOB_NOOP; /* nothing new yet */
+	}
+	if (loader->rdSocket < 0) {
+		conn_close (loader); /* closed after an error */
+	}
+	
+	if ((reply == -ECONNRESET || reply == -ETIMEDOUT) && loader->Retry) {
+		loader->Retry--;
+		sched_insert (request_job, loader, (long)loader->Target, 0);
+		return JOB_DONE; /* try connecting again */
+	}
+	
+	if (reply == 401) {
+		if (!loader->rdAuth && hdr->Realm && loader->AuthBasic
+		    && loader->AuthRealm && strcmp (loader->AuthRealm, hdr->Realm) == 0) {
+			conn_close (loader);
+			loader->rdAuth = TRUE;
+			sched_insert (request_job, loader, (long)loader->Target, 0);
+			return JOB_DONE; /* once more, with the authorization */
+		}
+		if (loader->AuthRealm) {
+			free (loader->AuthRealm);
+			loader->AuthRealm = NULL;
+		}
+		if (loader->AuthBasic) {
+			free (loader->AuthBasic);
+			loader->AuthBasic = NULL;
+		}
+		if (hdr->Realm && !loader->SuccJob && !hdr_only) {
+			const char form[] =
+				"<html><head><title>%.*s</title></head>"
+				"<body bgcolor=\"white\">"
+				"<h1>Authorization Required</h1>&nbsp;<br>"
+				"Enter user name and password for <q><b>%s</b></q> at <b>%s</b>:"
+				"<form method=\"AUTH\">"
+				"<table border=\"0\">"
+				"<tr><td align=right>User:&nbsp;"
+				    "<td><input type=\"text\" name=\"USR\">"
+				"<tr><td align=right>Password:&nbsp;"
+				    "<td><input type=\"password\" name=\"PWD\">"
+				"<tr><td align=right>"
+				      "<input type=\"submit\" value=\"Login\">&nbsp;"
+				"</table></form>&nbsp;<p><hr size=\"1\">"
+				"\n<small><pre>%s</pre></small>\n"
+				"</bod></html>";
+			const char * host = location_Host (loc, NULL);
+			const char * titl = hdr->Head, * text;
+			size_t       titl_s, size;
+			if (!host) host = "";
+			while (*titl && !isspace(*titl)) titl++;
+			while (isspace(*titl))           titl++;
+			text = titl;
+			while (*text && *text != '\r' && *text != '\n') text++;
+			titl_s = text - titl;
+			while (isspace(*text)) text++;
+			size = sizeof(form)
+			     + titl_s + strlen(hdr->Realm) + strlen(host) + strlen (text);
+			if ((loader->AuthRealm = strdup (hdr->Realm)) != NULL &&
+			    (loader->Data = malloc (size)) != NULL) {
+				conn_close (loader);
 				CACHE_ABORT(loc);
-				loader->Retry--;
-				return JOB_KEEP; /* try connecting later */
+				size = sprintf (loader->Data, form,
+				                (int)titl_s, titl, hdr->Realm, host, text);
+				loader->Data[++size] = '\0';
+				loader->Data[++size] = '\0';
+				loader->MimeType = MIME_TXT_HTML;
+				hdr_free (loader);
+				start_parser (loader);
+				return JOB_DONE;
 			}
 		}
-		if (reply == -35/*EMFILE*/) {
-			CACHE_ABORT(loc);
-			return JOB_KEEP; /* too many open connections yet, try again later */
-		}
-		
-		if (reply == 401) {
-			if (!auth && hdr.Realm && loader->AuthBasic && loader->AuthRealm
-			          && strcmp (loader->AuthRealm, hdr.Realm) == 0) {
-				inet_close (sock);
-				sock = -1;
-				auth = loader->AuthBasic;
-				continue;
-			}
-			if (loader->AuthRealm) {
-				free (loader->AuthRealm);
-				loader->AuthRealm = NULL;
-			}
-			if (loader->AuthBasic) {
-				free (loader->AuthBasic);
-				loader->AuthBasic = NULL;
-			}
-			if (hdr.Realm && !loader->SuccJob && !hdr_only) {
-				const char form[] =
-					"<html><head><title>%.*s</title></head>"
-					"<body bgcolor=\"white\">"
-					"<h1>Authorization Required</h1>&nbsp;<br>"
-					"Enter user name and password for <q><b>%s</b></q> at <b>%s</b>:"
-					"<form method=\"AUTH\">"
-					"<table border=\"0\">"
-					"<tr><td align=right>User:&nbsp;"
-					    "<td><input type=\"text\" name=\"USR\">"
-					"<tr><td align=right>Password:&nbsp;"
-					    "<td><input type=\"password\" name=\"PWD\">"
-					"<tr><td align=right>"
-					      "<input type=\"submit\" value=\"Login\">&nbsp;"
-					"</table></form>&nbsp;<p><hr size=\"1\">"
-					"\n<small><pre>%s</pre></small>\n"
-					"</bod></html>";
-				const char * titl = hdr.Head, * text;
-				size_t       titl_s, size;
-				while (*titl && !isspace(*titl)) titl++;
-				while (isspace(*titl))           titl++;
-				text = titl;
-				while (*text && *text != '\r' && *text != '\n') text++;
-				titl_s = text - titl;
-				while (isspace(*text)) text++;
-				size = sizeof(form)
-				     + titl_s + strlen(hdr.Realm) + strlen(host) + strlen (text);
-				if ((loader->AuthRealm = strdup (hdr.Realm)) != NULL &&
-				    (loader->Data = malloc (size)) != NULL) {
-					inet_close (sock);
-					sock = -1;
-					CACHE_ABORT(loc);
-					size = sprintf (loader->Data, form,
-					                (int)titl_s, titl, hdr.Realm, host, text);
-					loader->Data[++size] = '\0';
-					loader->Data[++size] = '\0';
-					loader->MimeType = MIME_TXT_HTML;
-					start_parser (loader);
-					return JOB_DONE;
-				}
-			}
-		}
-		break;
 	}
 	/* Check for HTTP header redirect
 	*/
-	if ((reply == 301 || reply == 302 || reply == 303) && hdr.Rdir) {
-		LOCATION redir  = new_location (hdr.Rdir, loader->Location);
+	if ((reply == 301 || reply == 302 || reply == 303) && hdr->Rdir) {
+		LOCATION redir  = new_location (hdr->Rdir, loader->Location);
 		CACHED   cached = (hdr_only ? NULL : cache_lookup (redir, 0, NULL));
-		inet_close  (sock);
+		conn_close  (loader);
 		CACHE_ABORT(loc);
+		hdr_free    (loader);
 		
 		if (!loader->MimeType) {
 			loader->MimeType = mime_byExtension (redir->File, NULL, NULL);
@@ -984,141 +1128,116 @@ header_job (void * arg, long invalidated)
 				sched_insert (loader_job,
 				              loader, (long)loader->Target, PRIO_LOADFILE);
 			}
-			return JOB_DONE;
 		
-		} else {
+		} else { /* again, from the cache on, for the new location */
 			free_location (&loader->Location);
-			loader->Location = loc = redir;
-			return JOB_KEEP; /* re-schedule with the new location */
+			loader->Location = redir;
+			sched_insert (header_job, loader, (long)loader->Target, 0);
 		}
+		return JOB_DONE;
 	}
 	
 	/* start loading
 	*/
-	if (hdr.MimeType) {
-		if (MIME_Major (hdr.MimeType) && MIME_Minor (hdr.MimeType)
-		    && (MIME_Major (loader->MimeType) != MIME_Major (hdr.MimeType)
+	if (hdr->MimeType) {
+		if (MIME_Major (hdr->MimeType) && MIME_Minor (hdr->MimeType)
+		    && (MIME_Major (loader->MimeType) != MIME_Major (hdr->MimeType)
 			     || !MIME_Minor (loader->MimeType))) {
-			loader->MimeType = hdr.MimeType;
+			loader->MimeType = hdr->MimeType;
 		}
-		if (hdr.Encoding) {
-			loader->Encoding = hdr.Encoding;
+		if (hdr->Encoding) {
+			loader->Encoding = hdr->Encoding;
 		}
 	}
 	if (reply == 200) {
-		if (host) {
-			char buf[300];
-			sprintf (buf, "Receiving from %.*s", (int)(sizeof(buf) -16), host);
-			containr_notify (loader->Target, HW_SetInfo, buf);
+		if (loader->Target) {
+			const char * host = location_Host (loc, NULL);
+			if (host && *host) {
+				char buf[300];
+				sprintf (buf, "Receiving from %.*s", (int)(sizeof(buf) -16), host);
+				containr_notify (loader->Target, HW_SetInfo, buf);
+			}
 		}
-		loader->Date  = (hdr.Modified > 0 ? hdr.Modified : hdr.SrvrDate);
-		loader->Tdiff = hdr.LoclDate - hdr.SrvrDate;
-		if (hdr.Expires > 0) {
-			loader->Expires = hdr.Expires + loader->Tdiff;
-		} else if (hdr.Modified <= 0) {
+		loader->Date  = (hdr->Modified > 0 ? hdr->Modified : hdr->SrvrDate);
+		loader->Tdiff = hdr->LoclDate - hdr->SrvrDate;
+		if (hdr->Expires > 0) {
+			loader->Expires = hdr->Expires + loader->Tdiff;
+		} else if (hdr->Modified <= 0) {
 			/* none valid date given at all, so we assume a dynamic page
 			 * (eg. from php) that needs to be revisited at the next session */
 			loader->Expires = -1; /* mark to get deleted at program end */
 		}
 		
 		if (hdr_only) {
-			loader->DataSize = hdr.Size;
-			if ((loader->rdChunked = hdr.Chunked) == TRUE) {
+			loader->DataSize = hdr->Size;
+			if ((loader->rdChunked = hdr->Chunked) == TRUE) {
 				loader->rdTemp[0] = '\r';
 				loader->rdTemp[1] = '\n';
 				loader->rdTlen = 2;
 			}
-			if (hdr.Tlen) {
-				memcpy (loader->rdTemp + loader->rdTlen, hdr.Tail, hdr.Tlen);
-				loader->rdTlen += hdr.Tlen;
+			if (hdr->Tlen) {
+				memcpy (loader->rdTemp + loader->rdTlen, hdr->Tail, hdr->Tlen);
+				loader->rdTlen += hdr->Tlen;
 			}
-			loader->rdSocket = sock;
+			hdr_free (loader);
 			sched_insert (loader->SuccJob, loader, (long)0, PRIO_RECIVE);
 			return JOB_DONE;
 		
-		} else if (hdr.Size >= 0 && !hdr.Chunked
-		           && (hdr.Size >= (long)Malloc (-1L) /2
-		               || (loader->Data = malloc (hdr.Size +3)) == NULL)) {
+		} else if (hdr->Size >= 0 && !hdr->Chunked
+		           && (hdr->Size >= (long)Malloc (-1L) /2
+		               || (loader->Data = malloc (hdr->Size +3)) == NULL)) {
 			/* A 7 MB animated GIF on a 4 MB machine: neither the file nor
 			 * what is decoded from it would fit, so refuse it here rather
 			 * than write through the null pointer. */
 			static char note[100];
 			sprintf (note, "<b>Too large</b><p><font size=\"2\">"
 			         "%ld bytes will not fit in the memory left.</font>",
-			         hdr.Size);
-			hdr.Head      = note;
-			loader->Error = -ENOMEM;
+			         hdr->Size);
+			return request_fail (loader, -ENOMEM, note);
 		
-		} else if (hdr.Size >= 0 && !hdr.Chunked) {
+		} else if (hdr->Size >= 0 && !hdr->Chunked) {
 			loader->rdDest   = loader->Data;
-			loader->DataSize = loader->rdLeft = hdr.Size;
-			loader->DataFill = hdr.Tlen;
+			loader->DataSize = loader->rdLeft = hdr->Size;
+			loader->DataFill = hdr->Tlen;
 			if (loader->DataFill) {
 				if (loader->DataFill > loader->rdLeft) {
 					 loader->DataFill = loader->rdLeft;
 				}
-				memcpy (loader->rdDest, hdr.Tail, loader->DataFill);
+				memcpy (loader->rdDest, hdr->Tail, loader->DataFill);
 				loader->rdDest += loader->DataFill;
 				loader->rdLeft -= loader->DataFill;
 			}
-			if (sock < 0 || !loader->rdLeft) {
+			hdr_free (loader);
+			if (loader->rdSocket < 0 || !loader->rdLeft) {
 				loader->rdDest[0] = '\0';
 				loader->rdDest[1] = '\0';
 				loader->rdDest[2] = '\0';
-				/* nothing more to do, falls through */
-			} else {
-				loader->rdSocket = sock;
-				sched_insert (receive_job,
-				              loader, (long)loader->Target, PRIO_RECIVE);
-				return JOB_DONE;
+				/* a short file, already finished */
+				conn_close (loader);
+				return receive_job (loader, 0);
 			}
+			sched_insert (receive_job, loader, (long)loader->Target, PRIO_RECIVE);
+			return JOB_DONE;
 		
 		} else {
-			if ((loader->rdChunked = hdr.Chunked) == TRUE) {
+			if ((loader->rdChunked = hdr->Chunked) == TRUE) {
 				loader->rdTemp[0] = '\r';
 				loader->rdTemp[1] = '\n';
 				loader->rdTlen = 2;
 			}
-			if (hdr.Tlen) {
-				memcpy (loader->rdTemp + loader->rdTlen, hdr.Tail, hdr.Tlen);
-				loader->rdTlen += hdr.Tlen;
+			if (hdr->Tlen) {
+				memcpy (loader->rdTemp + loader->rdTlen, hdr->Tail, hdr->Tlen);
+				loader->rdTlen += hdr->Tlen;
 			}
-			loader->rdSocket = sock;
+			hdr_free (loader);
 			sched_insert (chunked_job, loader, (long)loader->Target, PRIO_RECIVE);
 			return JOB_DONE;
 		}
-	
-	} else { /* something went wrong */
-		loader->Error = reply;
 	}
-	
-	inet_close (sock);
-	
-	/* if it is a short file and already finished, end proceedings
-	*/
-	if (loader->Data) {
-		return receive_job (loader, 0);
-	}
-	
-	/*  an error case occured
-	*/
-	CACHE_ABORT(loc);
-	
-	/* The error texts carry markup for a small description under the title,
-	 * and anything without markup reads the same either way.
-	*/
-	loader->MimeType = MIME_TXT_HTML;
-	loader->Data     = strdup (hdr.Head);
-	
-	if (loader->SuccJob) {
-		(*loader->SuccJob)(loader, 0);
-	} else {
-		start_parser (loader);
-	}
-	
+	/* something went wrong */
+	return request_fail (loader, reply, hdr->Head);
+
 #undef CACHE_ABORT
-	
-	return JOB_DONE;
 }
 #endif /* USE_INET */
 
