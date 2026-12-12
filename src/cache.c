@@ -8,6 +8,7 @@
 #include "global.h"
 #include "Location.h"
 #include "cache.h"
+#include "http.h"
 
 
 #define MAGIC_NUM 0x20040824l /* needs to get updated in case the format of *
@@ -59,6 +60,7 @@ static size_t    __cache_dsk_max = 0;
 static size_t    __cache_dsk_num = 0;
 static size_t    __cache_dsk_lim = 0;
 static WORD      __cache_changed = FALSE;
+static long      __cache_stale   = 0;     /* lines of cache.idx since gone */
 static LOCATION  __cache_dir  = NULL;
 static char    * __cache_path = NULL;
 static char    * __cache_file = NULL;
@@ -240,6 +242,7 @@ destroy_item (CACHEITEM citem)
 			strcpy (__cache_file, citem->Cached);
 			unlink (__cache_path);
 			__cache_changed = TRUE;
+			__cache_stale++;
 		}
 		free_location ((LOCATION*)&citem->Object);
 		__cache_dsk_num--;
@@ -826,6 +829,12 @@ cache_query (LOCATION loc, long ident, CACHEINF info)
 
 /*------------------------------------------------------------------------------
  * Write the index.cfg file.
+ *
+ * A new item is appended even while other changes wait: rewriting the whole
+ * index for each download, as every cache hit and eviction made it do, cost a
+ * Mega STE more than the download once the cache was full.  The rest is
+ * written at exit, or once lines of evicted files come to a quarter of it;
+ * cache_build() drops those, so a crash leaves nothing wrong behind.
 */
 static BOOL
 cache_flush (CACHEITEM citem)
@@ -833,7 +842,7 @@ cache_flush (CACHEITEM citem)
 	FILE * file;
 	BOOL   single;
 	
-	if (citem && !__cache_changed) {
+	if (citem && __cache_stale <= (long)__cache_dsk_num /4 + 16) {
 		file   = fopen (__cache_dir->FullName, "rb+");
 		single = TRUE;
 	} else {
@@ -872,7 +881,10 @@ cache_flush (CACHEITEM citem)
 		citem = citem->PrevItem;
 	}
 	fclose (file);
-	__cache_changed = FALSE;
+	if (!single) {
+		__cache_changed = FALSE;
+		__cache_stale   = 0;
+	}
 	
 	return TRUE;
 }
@@ -884,7 +896,7 @@ static void
 _exit_flush (void)
 {
 	CACHEITEM citem = __cache_beg;
-	time_t    locl  = time (NULL);
+	time_t    locl  = http_now();
 	while (citem && citem->Object) {
 		CACHEITEM next = citem->NextItem;
 		if (!item_isMem(citem) && citem->Expires && citem->Expires < locl) {
@@ -892,7 +904,7 @@ _exit_flush (void)
 		}
 		citem = next;
 	}
-	if (__cache_changed == TRUE) {
+	if (__cache_dir && __cache_changed == TRUE) {
 		cache_flush (NULL);
 	}
 	if (mem_TidyUp) { /* usefull for debugging */
@@ -920,6 +932,23 @@ read_hex (char ** ptr)
 }
 
 /*----------------------------------------------------------------------------*/
+/* The number a cache file is named after, or -1 if the name is not one. */
+static long
+file_num (const char * name)
+{
+	long num = 0;
+	int  i;
+	for (i = 0; i < 4; i++) {
+		const char * p = (name[i] ? strchr (base32, toupper (name[i])) : NULL);
+		if (!p) {
+			return -1;
+		}
+		num = (num << 5) | (p - base32);
+	}
+	return (!name[4] || name[4] == '.' ? num : -1);
+}
+
+/*----------------------------------------------------------------------------*/
 static void
 clear_dir (void)
 {
@@ -927,17 +956,61 @@ clear_dir (void)
 	Fsetdta (&dta);
 	strcpy (__cache_file, "*.*");
 	if (Fsfirst (__cache_path, 0x0000) == E_OK) do {
-		if ((strchr (base32, toupper (dta.d_fname[0])) &&
-		     strchr (base32, toupper (dta.d_fname[1])) &&
-		     strchr (base32, toupper (dta.d_fname[2])) &&
-		     strchr (base32, toupper (dta.d_fname[3])) &&
-		     (!dta.d_fname[4] || (dta.d_fname[4] == '.')))
+		if (file_num (dta.d_fname) >= 0
 		    || stricmp (dta.d_fname, "cache.idx") == 0) {
 			strcpy  (__cache_file,  dta.d_fname);
 			Fdelete (__cache_path);
 		}
 	} while (Fsnext() == E_OK);
 	Fsetdta (old);
+}
+
+static int
+cmp_num (const void * a, const void * b)
+{
+	long d = *(const long *)a - *(const long *)b;
+	return (d < 0 ? -1 : d > 0);
+}
+
+/*----------------------------------------------------------------------------*/
+/* The numbers of the cache files that are there, sorted, in one pass over the
+ * directory; NULL if they could not be had, and then none is taken as gone.
+*/
+static long *
+files_present (size_t * count)
+{
+	DTA  * old  = Fgetdta(), dta;
+	long * list = malloc (256 * sizeof(long));
+	size_t num  = 0, max = 256;
+	*count = 0;
+	Fsetdta (&dta);
+	strcpy (__cache_file, "*.*");
+	if (!list || Fsfirst (__cache_path, 0x0000) != E_OK) { /* not even idx */
+		Fsetdta (old);
+		free (list);
+		return NULL;
+	}
+	do {
+		long n = file_num (dta.d_fname);
+		if (n < 0) {
+			continue;
+		} else if (num == max) {
+			long * l = realloc (list, (max += 256) * sizeof(long));
+			if (!l) {
+				free (list);
+				list = NULL;
+				break;
+			}
+			list = l;
+		}
+		list[num++] = n;
+	} while (Fsnext() == E_OK);
+	Fsetdta (old);
+	if (list) {
+		qsort (list, num, sizeof(long), cmp_num);
+		*count = num;
+	}
+	return list;
 }
 
 /*------------------------------------------------------------------------------
@@ -966,7 +1039,9 @@ cache_build (void)
 	}
 	
 	if (file) {
-		time_t locl = time (NULL);
+		time_t locl = http_now();
+		size_t n_on = 0;
+		long * on   = files_present (&n_on);
 		while (!feof (file)) {
 			char buf[1024];
 			LOCATION loc = location_rdIdx (file);
@@ -979,6 +1054,7 @@ cache_build (void)
 				}
 			} else {
 				char * ptr  = buf;
+				long   num;
 				long  ident = read_hex (&ptr);
 				long   size = read_hex (&ptr);
 				long   date = read_hex (&ptr);
@@ -1004,6 +1080,11 @@ cache_build (void)
 					unlink (__cache_path);
 					__cache_changed = TRUE;
 				
+				} else if (on && (num = file_num (ptr +1)) >= 0
+				           && !bsearch (&num, on, n_on, sizeof(long), cmp_num)) {
+					free_location (&loc);     /* evicted after the last rewrite */
+					__cache_changed = TRUE;
+				
 				} else {
 					CACHEITEM item = create_item (loc, NULL, size,(void(*)(void*))0);
 					if (!item) {
@@ -1023,20 +1104,17 @@ cache_build (void)
 			}
 		}
 		fclose (file);
+		free (on);
 	
 	} else { /* !file */
 		__cache_changed = TRUE;
 	}
 	
-	if (__cache_changed) {
-		if (!cache_flush (NULL)) {
-			free_location (&__cache_dir);
-			__cache_changed = FALSE;
-		} else if (!mem_TidyUp) {
-			atexit (_exit_flush);
-		}
+	if (__cache_changed && !cache_flush (NULL)) {
+		free_location (&__cache_dir);
+		__cache_changed = FALSE;
 	}
-	if (mem_TidyUp) { /* usefull for debugging */
+	if (__cache_dir || mem_TidyUp) {
 		atexit (_exit_flush);
 	}
 }

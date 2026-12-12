@@ -26,7 +26,7 @@ CPU = 68000
 #CPU = 68020-60
 #CPU = 5475
 
-DEFS = -DUSE_OVL -DUSE_INET -DLIBPNG -DLIBGIF -DLIBJPG
+DEFS = -DUSE_OVL -DUSE_INET -DLIBPNG -DLIBJPG
 OPTFLAGS = -funsigned-char \
        -fomit-frame-pointer -O2 -fstrength-reduce 
 
@@ -55,6 +55,11 @@ endif
 # Only the link is affected, so the two 030 builds share their object files and
 # the second one is just a relink.  dist ships both: highwire.030 runs on any
 # 030, highwire.03F is the faster one for a TT or a Falcon with a 68882.
+#
+# They serve the 040 too, which has everything 030 code uses.  The 060 does
+# not: tuned for anything short of it, gcc divides by constants with 64-bit
+# multiplies, which the 060 has to emulate -- once a pixel in the dither.
+# Tuning for it instead makes multiplies look cheap and costs an 030 about 6%.
 #
 ifeq ($(CPU),68030)
 FPU ?= 0
@@ -85,7 +90,7 @@ INCLUDE =
 # Neither the toolkit image nor the FreeMiNT packages carry the image
 # libraries, so lib/ vendors them prebuilt; take the multilib that matches
 # the link.
-VENDORED = giflib libpng jpeg
+VENDORED = libpng jpeg
 ifeq ($(FPU),0)
 MULTIDIR := .
 else
@@ -93,13 +98,10 @@ MULTIDIR := $(shell $(CC) $(OPTS) -print-multi-directory)
 endif
 INCLUDE += $(foreach l,$(VENDORED),-Ilib/$(l)/include -Llib/$(l)/$(MULTIDIR))
 
-hash = \#
-CHECKGIF := $(shell if echo -e "$(hash)include <gif_lib.h> \\nconst char *version = GIF_LIB_VERSION" | $(CC) $(INCLUDE) -E - | grep GIF_LIB_VERSION >/dev/null; then echo -lgif; else echo -lungif; fi)
-
 CFLAGS = $(INCLUDE) $(WARN) $(OPTS) $(DEFS)
 ASFLAGS = $(OPTS)
 LDFLAGS = -s
-LIBS = $(SOFTFLOAT) -lgem -lcflib -liio $(CHECKGIF) -ljpeg -lpng -lz -lm \
+LIBS = $(SOFTFLOAT) -lgem -lcflib -liio -ljpeg -lpng -lz -lm \
        #-lsocket
 
 ifeq ($(CPU),5475)
@@ -206,7 +208,6 @@ $(BUILDDIR)/$(TARGET) $(DISTDIR)/$(TARGET): $(OBJS)
 000: ; $(MAKE) CPU=68000
 030: ; $(MAKE) CPU=68030
 03f: ; $(MAKE) CPU=68030 FPU=1
-040: ; $(MAKE) CPU=68040
 060: ; $(MAKE) CPU=68020-60
 v4e: ; $(MAKE) CPU=5475
 
@@ -230,8 +231,6 @@ dist::
 	mv $(BUILDDIR)/$(TARGET) $(DISTDIR)/highwire.030
 	$(MAKE) CPU=68030 FPU=1 $(BUILDDIR)/$(TARGET)
 	mv $(BUILDDIR)/$(TARGET) $(DISTDIR)/highwire.03F
-	$(MAKE) CPU=68040 $(BUILDDIR)/$(TARGET)
-	mv $(BUILDDIR)/$(TARGET) $(DISTDIR)/highwire.040
 	$(MAKE) CPU=68020-60 $(BUILDDIR)/$(TARGET)
 	mv $(BUILDDIR)/$(TARGET) $(DISTDIR)/highwire.060
 	$(MAKE) CPU=5475 $(BUILDDIR)/$(TARGET)
@@ -239,7 +238,6 @@ dist::
 	cp -a rsc/deskicon.rsc rsc/highwire.rsc $(DISTDIR)
 	mkdir -p $(DISTDIR)/doc
 	cp -a docs/HIGHWIRE.DOC docs/hotkeys.txt $(DISTDIR)/doc
-	cp -a lib/giflib/COPYING $(DISTDIR)/doc/giflib.txt
 	cp -a lib/libpng/LICENSE $(DISTDIR)/doc/libpng.txt
 	cp -a lib/jpeg/README $(DISTDIR)/doc/libjpeg.txt
 	cp -a Change.Log LICENSE $(DISTDIR)
@@ -263,7 +261,7 @@ dist::
 #	Both are copies, so the other builds and stacks are still there to swap in.
 	cp -a $(DISTDIR)/highwire.000 $(DISTDIR)/highwire.prg
 	cp -a modules/sting.ovl $(DISTDIR)/modules/network.ovl
-	$(TODOS) $(DISTDIR)/doc/HIGHWIRE.DOC $(DISTDIR)/doc/hotkeys.txt $(DISTDIR)/doc/giflib.txt $(DISTDIR)/doc/libpng.txt $(DISTDIR)/doc/libjpeg.txt $(DISTDIR)/modules/README.TXT $(DISTDIR)/Change.Log $(DISTDIR)/LICENSE $(DISTDIR)/example.cfg/highwire.cfg
+	$(TODOS) $(DISTDIR)/doc/HIGHWIRE.DOC $(DISTDIR)/doc/hotkeys.txt $(DISTDIR)/doc/libpng.txt $(DISTDIR)/doc/libjpeg.txt $(DISTDIR)/modules/README.TXT $(DISTDIR)/Change.Log $(DISTDIR)/LICENSE $(DISTDIR)/example.cfg/highwire.cfg
 	(cwd=`pwd`; cd $(DISTDIR); $(ZIP) "$$cwd"/$(BUILDDIR)/hw`date +%y%m%d`.zip .)
 
 #
@@ -287,3 +285,7 @@ release: dist
 DEPS_MAGIC := $(shell mkdir -p ./$(DEPDIR) > /dev/null 2>&1 || :)
 
 -include $(DEPENDENCIES)
+
+# A header the dependency files name that has since gone, as giflib's has, is
+# no reason to stop: the compile says if anything still includes it.
+%.h: ;

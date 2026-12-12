@@ -159,6 +159,21 @@ frame_calculate (FRAME frame, const GRECT * clip)
 	
 	frame->clip = *clip;
 
+	/* A page that needed the vertical bar last time gets it straight away, and
+	 * keeps it if it still overflows: laying it out at full width first would
+	 * only be thrown away, and would cost every paragraph its reuse.
+	*/
+	if (!frame->scroll && frame->v_bar.on && !frame->h_bar.on
+	    && frame->Page.MinWidth <= frame->clip.g_w - scrollbar_size) {
+		set_avail_height (frame);
+		dombox_format (&frame->Page, frame->clip.g_w - scrollbar_size);
+		if (frame->Page.Rect.H > frame->clip.g_h
+		    && frame->Page.MinWidth <= frame->clip.g_w - scrollbar_size) {
+			frame->clip.g_w -= scrollbar_size;
+			goto bars_set;
+		}
+	}
+
 	if (!frame->scroll) {
 		
 		if (frame->Page.MinWidth <= frame->clip.g_w) {
@@ -214,6 +229,7 @@ frame_calculate (FRAME frame, const GRECT * clip)
 		}
 	}
 	
+bars_set:
 	if (!frame->h_bar.on) {
 		frame->h_bar.scroll = 0;
 	

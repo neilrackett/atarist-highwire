@@ -1,3 +1,51 @@
+Changes in V. 0.4.9
+
+  - the 68040 build is gone: an 040 runs the 68030 builds, highwire.03F
+    with its FPU or highwire.030 without, while highwire.060 is still
+    the one for a 68060
+  - logging, to a file or the console, writes each line at once: every
+    piece of a line was a write of its own, and under TOS each of those
+    cost about an eighth of a second on an 8 MHz ST
+  - dates from servers, cookies and the cache are worked out directly
+    rather than through the C library, which under TOS took about an
+    eighth of a second on an 8 MHz ST for each
+  - while a page loads the status bar is drawn at most twice a second,
+    where each image redrew it several times: on a page of 40 small
+    images that took 14 of its 65 seconds on a Mega STE
+  - a picture used a second time at a size the page had not given no
+    longer repaints the whole window, which its relayout repaints anyway:
+    with the status bar, that page now loads in 47 seconds instead of 65
+    on a Mega STE, and in 7.6 instead of 15.6 on a TT
+  - the scroll bar keeps up when pictures arriving below the part shown
+    make the page longer, and its arrow is no longer redrawn a pixel out
+  - a host name that cannot be looked up is not tried again for half a
+    minute, where each picture on a page from it waited on the resolver
+  - a request goes out in one piece instead of up to a dozen, each of
+    which could wait on the server to acknowledge the one before
+  - the cache index is added to as files are downloaded instead of being
+    written out whole each time, which once the cache is full took 1.9
+    seconds a download on a Mega STE
+  - GIF pictures are decoded by HighWire itself rather than giflib, in
+    about a quarter of the time: that page of 40 small images now loads
+    in 28 seconds instead of 47 on a Mega STE, and in 6.3 instead of 7.6
+    on a TT
+  - while a server takes its time to answer, the rest goes on, and a
+    page's pictures are asked for up to four at a time: from a server
+    0.3 seconds away, the last of that page's pictures was asked for
+    after 98 seconds instead of 130 on a Mega STE
+  - pictures go onto a 16-colour screen in three quarters of the time,
+    which brings that page down to 5.1 seconds on a TT
+  - when pictures arriving change a page, the paragraphs they leave alone
+    keep their lines, and a page that had the vertical scroll bar is laid
+    out for it first, rather than at full width and then again: each of
+    those relayouts takes half the time, and that page loads in 26
+    seconds on a Mega STE
+  - JPEG pictures decode in 15-20% less time on a 68000, and in up to a
+    third less with highwire.030: libjpeg's inverse DCT uses the
+    processor's own 16-bit multiply instead of a 32-bit one done in
+    software, so a 320x240 picture takes 7.9 seconds instead of 9.3 on a
+    Mega STE
+
 Changes in V. 0.4.8
 
   - transparent PNGs are drawn over the page instead of over the colours

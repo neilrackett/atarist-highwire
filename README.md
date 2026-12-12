@@ -21,9 +21,9 @@ is still in the archive to swap in.
 **For a faster machine**, copy the build that suits it over `HIGHWIRE.PRG`:
 
 - `.000` — any 68000: ST, STE, Mega ST/STE _(what you get by default)_
-- `.030` — 68030: Falcon, TT (works with or without an FPU)
-- `.03F` — 68030 with a 68881/2 FPU fitted (same, but faster)
-- `.040` / `.060` — accelerated machines with FPU
+- `.030` — 68030 or 68040: Falcon, TT (works with or without an FPU)
+- `.03F` — the same with an FPU: a 68881/2 fitted, or a full 68040 (faster)
+- `.060` — 68060 with FPU, e.g. a CT60
 - `.v4e` — ColdFire (FireBee)
 
 **For a different TCP/IP stack**, copy the matching `.OVL` from `MODULES` over
@@ -59,7 +59,7 @@ from before the move to the GPL is also available under its original
 zlib-style licence, which is kept, unaltered, in
 [docs/HIGHWIRE.DOC](docs/HIGHWIRE.DOC).
 
-The vendored [`lib/`](lib/) libraries keep their own licences: giflib is MIT,
-libpng and libjpeg have their own permissive licences, and all are compatible.
+The vendored [`lib/`](lib/) libraries keep their own licences: libpng and
+libjpeg have their own permissive licences, and both are compatible.
 This software is based in part on the work of the Independent JPEG Group. The
 third-party headers under `modules/network.src/include` keep their own terms.

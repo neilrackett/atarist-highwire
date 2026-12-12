@@ -48,6 +48,7 @@ LONG  schedule (int max_jobs);
 			 * > 0: up to this number of jobs including new ones posibly registered
 			 *      while this run,
 			 * < 0: all jobs in the queue, but without newly registered.
+			 * It stops early after the job that passes 1/25 second.
 			 * The return value is either '0' if no more jobs are registered
 			 * or the number of milliseconds after that the next scheduling run
 			 * should be performed.

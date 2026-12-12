@@ -5,6 +5,11 @@
 #ifndef __HW_TYPES_H__
 #define __HW_TYPES_H__
 
+#include <time.h>
+#ifndef CLK_TCK
+#   define CLK_TCK     CLOCKS_PER_SEC
+#endif
+
 
 /*--- some simple data type definitions ---*/
 

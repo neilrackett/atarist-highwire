@@ -6,6 +6,7 @@
  */
 #include <stddef.h>
 #include <stdlib.h>
+#include <time.h>
 
 #include "hw-types.h"
 #include "schedule.h"
@@ -161,13 +162,18 @@ sched_clear (long hash)
 
 
 /*==============================================================================
+ * With max_do < 0 every job that only polls a connection gets its turn in one
+ * pass of the event loop, rather than one job a pass.
  */
+#define SCHED_SLICE (CLK_TCK /25)
+
 LONG
 schedule (int max_do)
 {
 	static int _recursive = 0;
 	
 	if (!_recursive++) {
+		clock_t start = clock();
 		
 		if (max_do < 0) max_do = (int)__cnt;
 		
@@ -187,7 +193,7 @@ schedule (int max_do)
 				default: /* JOB_KEEP*/
 					sort_in (sched, order);
 			}
-			if (!--max_do) break;
+			if (!--max_do || clock() - start >= SCHED_SLICE) break;
 		}
 		current_prio = 1;
 		

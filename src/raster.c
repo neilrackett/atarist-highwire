@@ -88,12 +88,14 @@ raster_stnd (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	UWORD   pixel = 0x8000;
 	do {
 		/* cnvpal_4_8() keeps the device pixel value in the top byte */
-		short   color = (short)(map[(UWORD)info->RowBuf[x >>16] & mask] >>24);
+		short   color = (short)(map[(UWORD)row[x >>16] & mask] >>24);
 		UWORD * chunk = dst;
 		short   i     = planes;
 		do {
@@ -107,7 +109,7 @@ raster_stnd (IMGINFO info, void * _dst)
 			pixel = 0x8000;
 			dst++;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -121,6 +123,8 @@ gscale_stnd (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	short * buf   = info->DthBuf;
 	short   black = pixel_val[G_BLACK];
 	short   white = pixel_val[G_WHITE];
@@ -130,7 +134,7 @@ gscale_stnd (IMGINFO info, void * _dst)
 		short   color;
 		UWORD * chunk = dst;
 		short   i     = planes;
-		ins += *buf + (short)info->RowBuf[x >>16];
+		ins += *buf + (short)row[x >>16];
 		if (ins < 0x80) {
 			color = black;
 		} else {
@@ -148,7 +152,7 @@ gscale_stnd (IMGINFO info, void * _dst)
 			pixel = 0x8000;
 			dst++;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -159,6 +163,8 @@ dither_stnd (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	short * buf   = info->DthBuf;
 	short   black = pixel_val[G_BLACK];
 	short   white = pixel_val[G_WHITE];
@@ -168,7 +174,7 @@ dither_stnd (IMGINFO info, void * _dst)
 		short   color;
 		UWORD * chunk = dst;
 		short   i     = planes;
-		CHAR  * rgb   = &info->RowBuf[(x >>16) *3];
+		CHAR  * rgb   = &row[(x >>16) *3];
 		ins += *buf + (WORD)rgb[0] *5 + (WORD)rgb[1] *9 + (WORD)rgb[2] *2;
 		if (ins < 2040) {
 			color = black;
@@ -187,7 +193,7 @@ dither_stnd (IMGINFO info, void * _dst)
 			pixel = 0x8000;
 			dst++;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -201,6 +207,8 @@ raster_D1 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	short * buf   = info->DthBuf;
@@ -208,7 +216,7 @@ raster_D1 (IMGINFO info, void * _dst)
 	UWORD   pixel = 0x8000;
 	UWORD   chunk = 0;
 	do {
-		ins += *buf + map[(short)info->RowBuf[x >>16] & mask];
+		ins += *buf + map[(short)row[x >>16] & mask];
 		if (ins < 2040) {
 			chunk |= pixel;
 		} else {
@@ -220,7 +228,7 @@ raster_D1 (IMGINFO info, void * _dst)
 			chunk    = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -231,12 +239,14 @@ gscale_D1 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	short * buf   = info->DthBuf;
 	short   ins   = 0;
 	UWORD   pixel = 0x8000;
 	UWORD   chunk = 0;
 	do {
-		ins += *buf + (short)info->RowBuf[x >>16];
+		ins += *buf + (short)row[x >>16];
 		if (ins < 0x80) {
 			chunk |= pixel;
 		} else {
@@ -248,7 +258,7 @@ gscale_D1 (IMGINFO info, void * _dst)
 			chunk    = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -259,12 +269,14 @@ dither_D1 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	short * buf   = info->DthBuf;
 	short   ins   = 0;
 	UWORD   pixel = 0x8000;
 	UWORD   chunk = 0;
 	do {
-		char  * rgb   = (char*)&info->RowBuf[(x >>16) *3];
+		char  * rgb   = (char*)&row[(x >>16) *3];
 		ins += *buf + (WORD)rgb[0] *5 + (WORD)rgb[1] *9 + (WORD)rgb[2] *2;
 		if (ins < 2040) {
 			chunk |= pixel;
@@ -277,7 +289,7 @@ dither_D1 (IMGINFO info, void * _dst)
 			chunk    = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -291,6 +303,8 @@ raster_D2 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	short * buf   = info->DthBuf;
@@ -298,7 +312,7 @@ raster_D2 (IMGINFO info, void * _dst)
 	UWORD   pixel = 0x8000;
 	UWORD   chunk = 0;
 	do {
-		ins += *buf + map[(short)info->RowBuf[x >>16] & mask];
+		ins += *buf + map[(short)row[x >>16] & mask];
 		if (ins < 2040) {
 			chunk |= pixel;
 		} else {
@@ -311,7 +325,7 @@ raster_D2 (IMGINFO info, void * _dst)
 			chunk    = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -322,12 +336,14 @@ gscale_D2 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	short * buf   = info->DthBuf;
 	short   ins   = 0;
 	UWORD   pixel = 0x8000;
 	UWORD   chunk = 0;
 	do {
-		ins += *buf + (short)info->RowBuf[x >>16];
+		ins += *buf + (short)row[x >>16];
 		if (ins < 0x80) {
 			chunk |= pixel;
 		} else {
@@ -340,7 +356,7 @@ gscale_D2 (IMGINFO info, void * _dst)
 			chunk    = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -351,12 +367,14 @@ dither_D2 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	short * buf   = info->DthBuf;
 	short   ins   = 0;
 	UWORD   pixel = 0x8000;
 	UWORD   chunk = 0;
 	do {
-		CHAR  * rgb   = &info->RowBuf[(x >>16) *3];
+		CHAR  * rgb   = &row[(x >>16) *3];
 		ins += *buf + (WORD)rgb[0] *5 + (WORD)rgb[1] *9 + (WORD)rgb[2] *2;
 		if (ins < 2040) {
 			chunk |= pixel;
@@ -370,7 +388,7 @@ dither_D2 (IMGINFO info, void * _dst)
 			chunk    = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -387,6 +405,8 @@ raster_G2 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	short * buf   = info->DthBuf;
@@ -395,7 +415,7 @@ raster_G2 (IMGINFO info, void * _dst)
 	UWORD   ch_0  = 0;
 	UWORD   ch_1  = 0;
 	do {
-		ins += *buf + map[(short)info->RowBuf[x >>16] & mask];
+		ins += *buf + map[(short)row[x >>16] & mask];
 		if (ins < 2040) {
 			ch_1 |= pixel;
 			if (ins < 680) {
@@ -417,7 +437,7 @@ raster_G2 (IMGINFO info, void * _dst)
 			ch_1     = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -428,13 +448,15 @@ gscale_G2 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	short * buf   = info->DthBuf;
 	short   ins   = 0;
 	UWORD   pixel = 0x8000;
 	UWORD   ch_0  = 0;
 	UWORD   ch_1  = 0;
 	do {
-		ins += *buf + (short)info->RowBuf[x >>16];
+		ins += *buf + (short)row[x >>16];
 		if (ins < 0x80) {
 			ch_1 |= pixel;
 			if (ins < 0x2B) {
@@ -456,7 +478,7 @@ gscale_G2 (IMGINFO info, void * _dst)
 			ch_1     = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -467,13 +489,15 @@ dither_G2 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	short * buf   = info->DthBuf;
 	short   ins   = 0;
 	UWORD   pixel = 0x8000;
 	UWORD   ch_0  = 0;
 	UWORD   ch_1  = 0;
 	do {
-		CHAR  * rgb   = &info->RowBuf[(x >>16) *3];
+		CHAR  * rgb   = &row[(x >>16) *3];
 		ins += *buf + (WORD)rgb[0] *5 + (WORD)rgb[1] *9 + (WORD)rgb[2] *2;
 		if (ins < 2040) {
 			ch_1 |= pixel;
@@ -496,7 +520,7 @@ dither_G2 (IMGINFO info, void * _dst)
 			ch_1     = 0;
 			pixel    = 0x8000;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
@@ -746,16 +770,16 @@ static inline CHAR
 #else
 static CHAR
 #endif
-dither_true (CHAR * rgb, WORD * err, BYTE ** buf)
+dither_true (char mode, CHAR * rgb, WORD * err, BYTE ** buf)
 {
 	BYTE * dth;
 	WORD   r, g, b;
 	CHAR * irgb;
 
-	if (dither_mode == DTH_NEAREST) {
+	if (mode == DTH_NEAREST) {
 		(*buf) += 3;
 		return lut_cell (rgb[0], rgb[1], rgb[2])[0];
-	} else if (dither_mode == DTH_CUBE) {
+	} else if (mode == DTH_CUBE) {
 		return dither_cube (rgb, err, buf);
 	}
 	/* The cube's error diffusion, but each pixel goes straight to the nearest
@@ -780,15 +804,32 @@ dither_true (CHAR * rgb, WORD * err, BYTE ** buf)
 	return irgb[0];
 }
 
+/*----------------------------------------------------------------------------*/
+/* A row loop that calls dither_true() is written once for a mode given as a
+ * constant, and the function the rasterizer calls picks the mode once a row:
+ * tested for every pixel, it cost about a tenth of the loop.
+*/
+#ifdef __GNUC__
+# define ROW_LOOP static inline __attribute__((always_inline)) void
+#else
+# define ROW_LOOP static void
+#endif
+#define BY_MODE(row, info, dst) \
+	if      (dither_mode == DTH_LUT)  row (info, dst, DTH_LUT);  \
+	else if (dither_mode == DTH_CUBE) row (info, dst, DTH_CUBE); \
+	else                              row (info, dst, DTH_NEAREST)
+
 /*------------------------------------------------------------------------------
  * 4 planes interleaved words format
  */
-static void
-raster_I4 (IMGINFO info, void * _dst)
+ROW_LOOP
+raster_I4_row (IMGINFO info, void * _dst, char mode)
 {
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 
 	BYTE * dth    = info->DthBuf;
 	WORD   err[3] = { 0, 0, 0 };
@@ -796,16 +837,21 @@ raster_I4 (IMGINFO info, void * _dst)
 	short  n   = 16;
 	CHAR * tmp = buf;
 	do {
-		UWORD idx = info->RowBuf[x >>16];
-		*(tmp++)  = dither_true ((CHAR*)&info->Pixel[idx] +1, err, &dth);
+		UWORD idx = row[x >>16];
+		*(tmp++)  = dither_true (mode, (CHAR*)&info->Pixel[idx] +1, err, &dth);
 		if (!--width || !--n) {
 			raster_chunk4 (buf, dst, tmp - buf);
 			dst += 4;
 			n    = 16;
 			tmp  = buf;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
+}
+static void
+raster_I4 (IMGINFO info, void * _dst)
+{
+	BY_MODE (raster_I4_row, info, _dst);
 }
 
 /*------------------------------------------------------------------------------
@@ -817,13 +863,14 @@ raster_I4n (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	CHAR  * row   = info->RowBuf;
 	size_t  inc   = info->IncXfx;
 	CHAR    buf[16];
 	short   n   = 16;
 	CHAR  * tmp = buf;
 
 	do {
-		*(tmp++) = *(CHAR*)&info->Pixel[info->RowBuf[x >>16]];
+		*(tmp++) = *(CHAR*)&info->Pixel[row[x >>16]];
 		if (!--width || !--n) {
 			raster_chunk4 (buf, dst, tmp - buf);
 			dst += 4;
@@ -841,6 +888,8 @@ gscale_I4 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	BYTE * dth    = info->DthBuf;
 	WORD   err    = 0;
 	CHAR   buf[16];
@@ -848,24 +897,26 @@ gscale_I4 (IMGINFO info, void * _dst)
 	CHAR * tmp = buf;
 
 	do {
-		*(tmp++) = dither_gray ((CHAR*)&info->RowBuf[x >>16], &err, &dth);
+		*(tmp++) = dither_gray ((CHAR*)&row[x >>16], &err, &dth);
 		if (!--width || !--n) {
 			raster_chunk4 (buf, dst, tmp - buf);
 			dst += 4;
 			n    = 16;
 			tmp  = buf;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
 /*------------------------------------------------------------------------------*/
-static void
-dither_I4 (IMGINFO info, void * _dst)
+ROW_LOOP
+dither_I4_row (IMGINFO info, void * _dst, char mode)
 {
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	BYTE * dth    = info->DthBuf;
 	WORD   err[3] = { 0, 0, 0 };
 	CHAR   buf[16];
@@ -873,15 +924,20 @@ dither_I4 (IMGINFO info, void * _dst)
 	CHAR * tmp = buf;
 
 	do {
-		*(tmp++) = dither_true ((CHAR*)&info->RowBuf[(x >>16) *3], err, &dth);
+		*(tmp++) = dither_true (mode, (CHAR*)&row[(x >>16) *3], err, &dth);
 		if (!--width || !--n) {
 			raster_chunk4 (buf, dst, tmp - buf);
 			dst += 4;
 			n    = 16;
 			tmp  = buf;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
+}
+static void
+dither_I4 (IMGINFO info, void * _dst)
+{
+	BY_MODE (dither_I4_row, info, _dst);
 }
 
 /*------------------------------------------------------------------------------
@@ -985,6 +1041,8 @@ gscale_I8 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	BYTE * dth    = info->DthBuf;
 	WORD   err    = 0;
 	CHAR   buf[16];
@@ -992,24 +1050,26 @@ gscale_I8 (IMGINFO info, void * _dst)
 	CHAR * tmp = buf;
 
 	do {
-		*(tmp++) = dither_gray ((CHAR*)&info->RowBuf[x >>16], &err, &dth);
+		*(tmp++) = dither_gray ((CHAR*)&row[x >>16], &err, &dth);
 		if (!--width || !--n) {
 			raster_chunk8 (buf, dst, tmp - buf);
 			dst += 8;
 			n    = 16;
 			tmp  = buf;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
 }
 
 /*------------------------------------------------------------------------------*/
-static void
-dither_I8 (IMGINFO info, void * _dst)
+ROW_LOOP
+dither_I8_row (IMGINFO info, void * _dst, char mode)
 {
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	BYTE * dth    = info->DthBuf;
 	WORD   err[3] = { 0, 0, 0 };
 	CHAR   buf[16];
@@ -1017,15 +1077,20 @@ dither_I8 (IMGINFO info, void * _dst)
 	CHAR * tmp = buf;
 
 	do {
-		*(tmp++) = dither_true ((CHAR*)&info->RowBuf[(x >>16) *3], err, &dth);
+		*(tmp++) = dither_true (mode, (CHAR*)&row[(x >>16) *3], err, &dth);
 		if (!--width || !--n) {
 			raster_chunk8 (buf, dst, tmp - buf);
 			dst += 8;
 			n    = 16;
 			tmp  = buf;
 		}
-		x += info->IncXfx;
+		x += inc;
 	} while (width);
+}
+static void
+dither_I8 (IMGINFO info, void * _dst)
+{
+	BY_MODE (dither_I8_row, info, _dst);
 }
 
 /*------------------------------------------------------------------------------
@@ -1037,11 +1102,13 @@ raster_P8 (IMGINFO info, void * _dst)
 	CHAR  * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		*(dst++) = *(CHAR*)&map[(short)info->RowBuf[x >>16] & mask];
-		x += info->IncXfx;
+		*(dst++) = *(CHAR*)&map[(short)row[x >>16] & mask];
+		x += inc;
 	} while (--width);
 }
 
@@ -1052,29 +1119,38 @@ gscale_P8 (IMGINFO info, void * _dst)
 	CHAR * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	BYTE * dth   = info->DthBuf;
 	WORD   err   = 0;
 
 	do {
-		*(dst++) = dither_gray ((CHAR*)&info->RowBuf[x >>16], &err, &dth);
-		x += info->IncXfx;
+		*(dst++) = dither_gray ((CHAR*)&row[x >>16], &err, &dth);
+		x += inc;
 	} while (--width);
 }
 
 /*------------------------------------------------------------------------------*/
-static void
-dither_P8 (IMGINFO info, void * _dst)
+ROW_LOOP
+dither_P8_row (IMGINFO info, void * _dst, char mode)
 {
 	CHAR * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	BYTE * dth    = info->DthBuf;
 	WORD   err[3] = { 0, 0, 0 };
 
 	do {
-		*(dst++) = dither_true ((CHAR*)&info->RowBuf[(x >>16) *3], err, &dth);
-		x += info->IncXfx;
+		*(dst++) = dither_true (mode, (CHAR*)&row[(x >>16) *3], err, &dth);
+		x += inc;
 	} while (--width);
+}
+static void
+dither_P8 (IMGINFO info, void * _dst)
+{
+	BY_MODE (dither_P8_row, info, _dst);
 }
 
 /*------------------------------------------------------------------------------
@@ -1087,11 +1163,13 @@ raster_15 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		*(dst++) = map[(short)info->RowBuf[x >>16] & mask];
-		x += info->IncXfx;
+		*(dst++) = map[(short)row[x >>16] & mask];
+		x += inc;
 	} while (--width);
 }
 
@@ -1102,10 +1180,12 @@ gscale_15 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	do {
-		UWORD rgb = info->RowBuf[(x >>16)];
+		UWORD rgb = row[(x >>16)];
 		*(dst++)  = ((rgb & 0xF8) <<7) | ((rgb & 0xF8) <<2) | (rgb >>3);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1116,12 +1196,14 @@ dither_15 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	do {
-		CHAR * rgb = &info->RowBuf[(x >>16) *3];
+		CHAR * rgb = &row[(x >>16) *3];
 		*(dst++)   = (((UWORD)rgb[0] & 0xF8) <<7)
 		           | (((UWORD)rgb[1] & 0xF8) <<2)
 		           |         (rgb[2]         >>3);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1135,12 +1217,14 @@ raster_15r (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		UWORD rgb = map[(short)info->RowBuf[x >>16] & mask];
+		UWORD rgb = map[(short)row[x >>16] & mask];
 		*(dst++)  = (rgb >> 8) | (rgb << 8);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1151,11 +1235,13 @@ gscale_15r (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	do {
-		UWORD rgb = info->RowBuf[(x >>16)];
+		UWORD rgb = row[(x >>16)];
 		rgb       = ((rgb & 0xF8) <<7) | ((rgb & 0xF8) <<2) | (rgb >>3);
 		*(dst++)  = (rgb >> 8) | (rgb << 8);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1166,13 +1252,15 @@ dither_15r (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	do {
-		CHAR * rgb = &info->RowBuf[(x >>16) *3];
+		CHAR * rgb = &row[(x >>16) *3];
 		UWORD  pix = (((UWORD)rgb[0] & 0xF8) <<7)
 		           | (((UWORD)rgb[1] & 0xF8) <<2)
 		           |         (rgb[2]         >>3);
 		*(dst++)   = (pix >> 8) | (pix << 8);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1186,11 +1274,13 @@ raster_16 (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		*(dst++) = map[(short)info->RowBuf[x >>16] & mask];
-		x += info->IncXfx;
+		*(dst++) = map[(short)row[x >>16] & mask];
+		x += inc;
 	} while (--width);
 }
 
@@ -1344,12 +1434,14 @@ gscale_16r (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 
 	do {
-		UWORD rgb = info->RowBuf[(x >>16)];
+		UWORD rgb = row[(x >>16)];
 		rgb       = ((rgb & 0xF8) <<8) | ((rgb & 0xFC) <<3) | (rgb >>3);
 		*(dst++)  = (rgb >> 8) | (rgb << 8);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1360,13 +1452,15 @@ dither_16r (IMGINFO info, void * _dst)
 	UWORD * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	do {
-		CHAR * rgb = &info->RowBuf[(x >>16) *3];
+		CHAR * rgb = &row[(x >>16) *3];
 		UWORD  pix = (((UWORD)rgb[0] & 0xF8) <<8)
 		           | (((UWORD)rgb[1] & 0xFC) <<3)
 		           |         (rgb[2]         >>3);
 		*(dst++)   = (pix >> 8) | (pix << 8);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1379,14 +1473,16 @@ raster_24 (IMGINFO info, void * _dst)
 	CHAR  * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		CHAR * rgb = (CHAR*)&map[(short)info->RowBuf[x >>16] & mask];
+		CHAR * rgb = (CHAR*)&map[(short)row[x >>16] & mask];
 		*(dst++) = *(++rgb);
 		*(dst++) = *(++rgb);
 		*(dst++) = *(++rgb);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1397,12 +1493,14 @@ gscale_24 (IMGINFO info, void * _dst)
 	CHAR * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	do {
-		CHAR rgb = info->RowBuf[(x >>16)];
+		CHAR rgb = row[(x >>16)];
 		*(dst++) = rgb;
 		*(dst++) = rgb;
 		*(dst++) = rgb;
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1413,12 +1511,14 @@ dither_24 (IMGINFO info, void * _dst)
 	CHAR * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	do {
-		CHAR * rgb = &info->RowBuf[(x >>16) *3];
+		CHAR * rgb = &row[(x >>16) *3];
 		*(dst++) = *(rgb++);
 		*(dst++) = *(rgb++);
 		*(dst++) = *(rgb);
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1431,14 +1531,16 @@ raster_24r (IMGINFO info, void * _dst)
 	CHAR  * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		CHAR * rgb = (CHAR*)&map[(short)info->RowBuf[x >>16] & mask];
+		CHAR * rgb = (CHAR*)&map[(short)row[x >>16] & mask];
 		*(dst++) = rgb[3];
 		*(dst++) = rgb[2];
 		*(dst++) = rgb[1];
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1449,12 +1551,14 @@ gscale_24r (IMGINFO info, void * _dst)
 	CHAR * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	do {
-		CHAR rgb = info->RowBuf[(x >>16)];
+		CHAR rgb = row[(x >>16)];
 		*(dst++) = rgb;
 		*(dst++) = rgb;
 		*(dst++) = rgb;
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1465,12 +1569,14 @@ dither_24r (IMGINFO info, void * _dst)
 	CHAR * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	do {
-		CHAR * rgb = &info->RowBuf[(x >>16) *3];
+		CHAR * rgb = &row[(x >>16) *3];
 		*(dst++) = rgb[2];
 		*(dst++) = rgb[1];
 		*(dst++) = rgb[0];
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1483,11 +1589,13 @@ raster_32 (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		*(dst++) = map[(short)info->RowBuf[x >>16] & mask];
-		x += info->IncXfx;
+		*(dst++) = map[(short)row[x >>16] & mask];
+		x += inc;
 	} while (--width);
 }
 
@@ -1498,10 +1606,12 @@ gscale_32 (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	do {
-		ULONG rgb = info->RowBuf[(x >>16)];
+		ULONG rgb = row[(x >>16)];
 		*(dst++)  = (((rgb <<8) | rgb) <<8) | rgb;
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1512,10 +1622,12 @@ dither_32 (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short  width = info->DthWidth;
 	size_t x     = (info->IncXfx +1) /2;
+	size_t inc   = info->IncXfx;
+	CHAR * row   = info->RowBuf;
 	do {
-		CHAR * rgb = &info->RowBuf[(x >>16) *3];
+		CHAR * rgb = &row[(x >>16) *3];
 		*(dst++)   = ((((ULONG)rgb[0] <<8) | rgb[1]) <<8) | rgb[2];
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1528,12 +1640,14 @@ raster_32r (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		CHAR * rgb = (CHAR*)&map[(short)info->RowBuf[x >>16] & mask];
+		CHAR * rgb = (CHAR*)&map[(short)row[x >>16] & mask];
 		*(dst++) = (((((long)rgb[3] <<8) | rgb[2]) <<8) | rgb[1]) <<8;
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1544,10 +1658,12 @@ gscale_32r (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	do {
-		ULONG rgb = info->RowBuf[(x >>16)];
+		ULONG rgb = row[(x >>16)];
 		*(dst++)  = ((((rgb <<8) | rgb) <<8) | rgb) <<8;
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1558,10 +1674,12 @@ dither_32r (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	do {
-		CHAR * rgb = &info->RowBuf[(x >>16) *3];
+		CHAR * rgb = &row[(x >>16) *3];
 		*(dst++)   = (((((ULONG)rgb[2] <<8) | rgb[1]) <<8) | rgb[0]) <<8;
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1575,11 +1693,13 @@ raster_32z (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	ULONG * map   = info->Pixel;
 	UWORD   mask  = info->PixMask;
 	do {
-		*(dst++) = map[(short)info->RowBuf[x >>16] & mask] <<8;
-		x += info->IncXfx;
+		*(dst++) = map[(short)row[x >>16] & mask] <<8;
+		x += inc;
 	} while (--width);
 }
 
@@ -1590,10 +1710,12 @@ gscale_32z (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	do {
-		ULONG rgb = info->RowBuf[(x >>16)];
+		ULONG rgb = row[(x >>16)];
 		*(dst++)  = ((((rgb <<8) | rgb) <<8) | rgb) <<8;
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 
@@ -1604,10 +1726,12 @@ dither_32z (IMGINFO info, void * _dst)
 	ULONG * dst   = _dst;
 	short   width = info->DthWidth;
 	size_t  x     = (info->IncXfx +1) /2;
+	size_t  inc   = info->IncXfx;
+	CHAR  * row   = info->RowBuf;
 	do {
-		CHAR * rgb = &info->RowBuf[(x >>16) *3];
+		CHAR * rgb = &row[(x >>16) *3];
 		*(dst++)   = (((((ULONG)rgb[0] <<8) | rgb[1]) <<8) | rgb[2]) <<8;
-		x += info->IncXfx;
+		x += inc;
 	} while (--width);
 }
 

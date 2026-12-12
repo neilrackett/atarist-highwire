@@ -9,6 +9,9 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "global.h"
 #include "Logging.h"
@@ -23,19 +26,64 @@ BOOL logging_is_on = FALSE;
  * otherwise.  Colour escapes are left out of the file: they are VT52, and in a
  * text file they are just noise.
  */
-static FILE * log_file = NULL;
+static int log_fd = -1;
 
 void log_setfile (const char * path)
 {
-	if (log_file) {
-		fclose (log_file);
-		log_file = NULL;
+	if (log_fd >= 0) {
+		close (log_fd);
+		log_fd = -1;
 	}
-	if (path && *path && (log_file = fopen (path, "w")) != NULL) {
-		/* unbuffered: the interesting runs are the ones that end in a crash,
-		 * and a buffer would take the last lines down with it */
-		setvbuf (log_file, NULL, _IONBF, 0);
+	if (path && *path
+	    && (log_fd = open (path, O_WRONLY|O_CREAT|O_TRUNC, 0666)) >= 0) {
 		logging_is_on = TRUE;
+	}
+}
+
+
+/* Each line is put together here and written in one go, its newlines as CRLF.
+ * Through stdio every piece of it was a text mode write of its own, and MiNTLib
+ * asks fstat() about the handle before each, which under TOS converts a date
+ * with mktime(): about a million cycles a write on a 68000.  Nothing is held
+ * back, so a run that crashes still leaves every line before it.
+ */
+static void
+log_line (int fd, const char * head, const char * fmt, va_list args,
+          const char * tail)
+{
+	char   buf[1024];
+	char   out[sizeof(buf) *2];
+	char * s = buf;
+	char * d = out;
+	size_t len;
+
+	strcpy (buf, head);
+	len = strlen (buf);
+	vsnprintf (buf + len, sizeof(buf) - len, fmt, args);
+	len = strlen (buf);
+	if (len + strlen (tail) < sizeof(buf)) {
+		strcpy (buf + len, tail);
+	}
+	while (*s) {
+		if (*s == '\n') *(d++) = '\r';
+		*(d++) = *(s++);
+	}
+	write (fd, out, d - out);
+}
+
+
+/* To the file if there is one, else to the console 'con' with 'head', in its
+ * colours and back to black after, or with "HighWire:" inverse.
+ */
+static void
+log_to (int con, const char * head, const char * fmt, va_list args)
+{
+	if (log_fd >= 0) {
+		log_line (log_fd, "HighWire: ", fmt, args, "");
+	} else if (!ignore_colours) {
+		log_line (con, head, fmt, args, "\33b?");
+	} else {
+		log_line (con, "\33pHighWire:\33q ", fmt, args, "");
 	}
 }
 
@@ -43,7 +91,7 @@ void log_setfile (const char * path)
 void init_logging(void)
 {
 	if (logging_is_on) {
-		fprintf(stdout, "\33H\33v");  /* cursor home, enable line wrap */
+		write (1, "\33H\33v", 4);  /* cursor home, enable line wrap */
 	}
 }
 
@@ -65,22 +113,9 @@ void errprintf(const char *s, ...)
 	 */
 	if (!logging_is_on) return;
 
-	if (log_file) {
-		va_start(arglist, s);
-		fputs("HighWire: ", log_file);
-		vfprintf(log_file, s, arglist);
-		va_end(arglist);
-		return;
-	}
-	if (!ignore_colours)
-		fprintf(stderr, "\33c7\33b1HighWire: ");  /* print error line in red */
-	else
-		fprintf(stderr, "\33pHighWire:\33q ");  /* print "HighWire:" inverse */
 	va_start(arglist, s);
-	vfprintf(stderr, s, arglist);
+	log_to (2, "\33c7\33b1HighWire: ", s, arglist);  /* error line in red */
 	va_end(arglist);
-	if (!ignore_colours)
-		fprintf(stderr, "\33b?");  /* print in black */
 }
 
 
@@ -90,26 +125,14 @@ void errprintf(const char *s, ...)
  */
 void logprintf(const short color, const char *s, ...)
 {
+	char    head[] = "\33c7\33b4HighWire:\33b? ";
 	va_list arglist;
 
-	if (logging_is_on) {
-		if (log_file) {
-			va_start(arglist, s);
-			fputs("HighWire: ", log_file);
-			vfprintf(log_file, s, arglist);
-			va_end(arglist);
-			return;
-		}
-		if (!ignore_colours)
-			/* print "HighWire:" in blue, the rest in 'color' */
-			fprintf(stdout, "\33c7\33b4HighWire:\33b%c ", (int)color);
-		else
-			/* print "HighWire:" inverse */
-			fprintf(stdout, "\33pHighWire:\33q ");
-		va_start(arglist, s);
-		vfprintf(stdout, s, arglist);
-		va_end(arglist);
-	if (!ignore_colours)
-		fprintf(stdout, "\33b?");  /* print in black */
-	}
+	if (!logging_is_on) return;
+
+	/* "HighWire:" in blue, the rest in 'color' */
+	head[sizeof(head) -3] = (char)color;
+	va_start(arglist, s);
+	log_to (1, head, s, arglist);
+	va_end(arglist);
 }

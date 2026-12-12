@@ -13,9 +13,6 @@
 #include "token.h" /* must be included before gem/gemx.h */
 #include <gemx.h>
 
-#ifndef CLK_TCK
-#   define CLK_TCK     CLOCKS_PER_SEC
-#endif
 
 #ifdef __PUREC__
 # define PARSER   struct s_parser * PARSER

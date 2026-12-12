@@ -8,11 +8,9 @@
 #ifdef LATTICE
 # define timezone __timezone
 #endif
-#ifndef CLK_TCK
-#   define CLK_TCK     CLOCKS_PER_SEC
-#endif
 
 #include "version.h"
+#include "file_sys.h"
 #include "global.h"
 #include "Location.h"
 #include "mime.h"
@@ -23,6 +21,55 @@
 
 
 static LOCATION proxy = NULL;
+
+static long http_heard = 0; /* clock() when some connection last brought data */
+
+extern int __mint; /* MiNTLib: the MiNT version, 0 under TOS */
+
+
+/*----------------------------------------------------------------------------*/
+/* Seconds since 1970 of a UTC date, mon counting from 0, as timegm() gives.
+ * MiNTLib has no timegm(), and its mktime() binary-searches every time_t with a
+ * localtime() each step, about a million cycles a call on a 68000.
+ */
+static long
+utc_seconds (long year, int mon, int mday, int hour, int min, int sec)
+{
+	static const short before[] = { 0, 31, 59, 90, 120, 151,
+	                                181, 212, 243, 273, 304, 334 };
+	long days, y = year -1;
+
+	if (year < 1970 || mon < 0 || mon > 11 || mday < 1) {
+		return 0;
+	}
+	days = (year - 1970) *365 + (y /4 - y /100 + y /400) - 477
+	     + before[mon] + mday -1;
+	if (mon > 1 && !(year %4) && (year %100 || !(year %400))) {
+		days++;
+	}
+	return ((days *24 + hour) *60 + min) *60 + sec;
+}
+
+/*============================================================================*/
+/* time(NULL) without its cost under TOS, where MiNTLib gets the GEMDOS clock
+ * through mktime() as well.  Under MiNT time() is a cheap system call.
+ */
+long
+http_now (void)
+{
+	if (!__mint) {
+		static BOOL zone = FALSE;
+		UWORD d = Tgetdate();
+		UWORD t = Tgettime();
+		if (!zone) {
+			tzset();
+			zone = TRUE;
+		}
+		return utc_seconds (1980 + (d >> 9), ((d >> 5) & 15) -1, d & 31,
+		                    t >> 11, (t >> 5) & 63, (t & 31) *2) + timezone;
+	}
+	return time (NULL);
+}
 
 
 /*============================================================================*/
@@ -70,6 +117,7 @@ http_date (const char * beg)
 	const char mon[][4] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul",
 	                       "Aug", "Sep", "Oct", "Nov", "Dec" };
 	struct tm  tm = { 0, 0, 0, -1, -1, -1, 0,0,0 };
+	int        hms[3] = { 0, 0, 0 };
 	char     * end;
 	BOOL       asc;
 	short      i;
@@ -119,13 +167,18 @@ http_date (const char * beg)
 	}
 	beg = end;
 	
-	/* read time as hh:mm:ss */
-	sscanf (beg, "%2u:%2u:%2u", &tm.tm_hour, &tm.tm_min, &tm.tm_sec);
-	
-	/* convert to Coordinated Universal Time (UTC) */
-	date =  mktime (&tm);     /* here tm is wrongly asumed to be local time... */
-	date += (tm.tm_isdst > 0 ? 60l*60 : 0) - timezone; /* ... but now it       *
-	                                                    * becomes UTC, again   */
+	/* read time as hh:mm:ss, each field up to two digits */
+	while (isspace (*beg)) beg++;
+	for (i = 0; i < 3 && isdigit (*beg); i++) {
+		hms[i] = *(beg++) - '0';
+		if (isdigit (*beg)) hms[i] = hms[i] *10 + *(beg++) - '0';
+		if (*beg != ':') break;
+		beg++;
+	}
+
+	/* the date is UTC already */
+	date = utc_seconds (tm.tm_year + 1900l, tm.tm_mon, tm.tm_mday,
+	                    hms[0], hms[1], hms[2]);
 	return (date > 0 ? date : 0);
 }
 
@@ -417,24 +470,45 @@ set_cookie (const char * beg, long len, HTTP_HDR * hdr)
 }
 
 
-/*============================================================================*/
 #ifdef USE_INET
-short
-http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
-             short * keep_alive, long tout_msec,
-             LOCATION referer, const char * auth, POSTDATA post_buf)
+/*----------------------------------------------------------------------------*/
+/* Sends buf up to *p and starts it over: more than 0 if that went, otherwise
+ * the error, -1 when there is none to give.
+*/
+static long
+req_flush (int sock, char * buf, char ** p)
 {
-	static char buffer[4096];
-	size_t left  = sizeof(buffer) -4;
-	int    reply = 0;
-	
-	clock_t timeout = 0;
-	
-	char * ln_beg = buffer, * ln_end = ln_beg, * ln_brk = NULL;
-	
-	const char * name = NULL;
-	int sock;
-	
+	long n = (*p > buf ? inet_send (sock, buf, *p - buf) : 1);
+	*p = buf;
+	return (n ? n : -1);
+}
+
+/* Room for need more bytes at *p, sending what is there if it takes that. */
+static long
+req_room (int sock, char * buf, char ** p, const char * end, long need)
+{
+	return (end - *p < need ? req_flush (sock, buf, p) : 1);
+}
+
+/*============================================================================*/
+/* inet_recv(), noting when a read brings data: a header only times out when
+ * no connection has brought any for that long.
+*/
+long
+http_recv (int sock, char * buf, size_t len)
+{
+	long n = inet_recv (sock, buf, len);
+	if (n > 0) {
+		http_heard = clock();
+	}
+	return n;
+}
+
+/*----------------------------------------------------------------------------*/
+/* Ready for a reply header: what was read of one before is forgotten. */
+static void
+hdr_start (HTTP_HDR * hdr)
+{
 	hdr->Version  = 0x0000;
 	hdr->SrvrDate = -1;
 	hdr->Modified = -1;
@@ -445,23 +519,34 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 	hdr->Chunked  = FALSE;
 	hdr->Realm    = NULL;
 	hdr->Rdir     = NULL;
-	hdr->Head     = buffer;
-	buffer[sizeof(buffer) -1] = '\0';
+	hdr->Head     = hdr->Buffer;
+	hdr->Tail     = hdr->Buffer + sizeof(hdr->Buffer) -1;
+	hdr->Tlen     = 0;
+	hdr->Reply    = 0;
+	hdr->Left     = sizeof(hdr->Buffer) -4;
+	hdr->LnBeg    = hdr->LnEnd = hdr->Buffer;
+	hdr->Since    = 0;
+	hdr->Buffer[sizeof(hdr->Buffer) -1] = '\0';
+}
+
+/*============================================================================*/
+/* Connects and sends the request: 0 and the socket in *p_sock when that went,
+ * otherwise the error, described in hdr->Head.  http_reply() then reads the
+ * answer.
+*/
+short
+http_request (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
+              LOCATION referer, const char * auth, POSTDATA post_buf)
+{
+	char       * buffer = hdr->Buffer;
+	const char * name   = NULL;
+	int          sock;
 	
-	if (keep_alive && *keep_alive >= 0) {
-		while (hdr->Tlen > 0 && isspace (*hdr->Tail)) {
-			hdr->Tlen--;
-			hdr->Tail++;
-		}
-		if (hdr->Tlen > 0) {
-			memcpy (buffer, hdr->Tail, hdr->Tlen);
-			ln_beg = ln_end += hdr->Tlen;
-			left            -= hdr->Tlen;
-		}
-		sock = *keep_alive;
+	hdr_start (hdr);
+	*p_sock = -1;
 	
-	} else if ((sock = proxy ? location_open (proxy, NULL)
-	                         : location_open (loc, &name)) < 0) {
+	if ((sock = proxy ? location_open (proxy, NULL)
+	                  : location_open (loc, &name)) < 0) {
 		UWORD hlen;
 		const char * host = location_Host ((proxy ? proxy : loc), &hlen);
 		if (sock == -ETIMEDOUT) {
@@ -488,9 +573,11 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 	
 	} else {
 		const char rest[] = " HTTP/1.1\r\n";
-		const char * meth = (!keep_alive ? "HEAD " : post_buf ? "POST " : "GET ");
+		const char * meth = (post_buf ? "POST " : "GET ");
 		char       * p    = strchr (strcpy (buffer, meth), '\0');
-		size_t       len;
+		char       * end  = buffer + sizeof(hdr->Buffer);
+		long         len  = 1;
+		size_t       n;
 		if (proxy) {
 			UWORD hlen, port;
 			name = location_Host (loc, &hlen);
@@ -506,10 +593,16 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 				p += sprintf (p, ":%u", (unsigned)port);
 			}
 		}
-		len = sizeof(buffer) - (p - buffer) - sizeof(rest);
-		len = location_PathFile (loc, p, len);
-		strcpy (p += len, rest);
-		if ((len = inet_send (sock, buffer, (p - buffer) + sizeof(rest)-1)) > 0) {
+		n = sizeof(hdr->Buffer) - (p - buffer) - sizeof(rest);
+		n = location_PathFile (loc, p, n);
+		p = strchr (strcpy (p + n, rest), '\0');
+		
+		/* The request is put together in buffer and sent when that is full or
+		 * the request is done.  Sent a piece at a time, as it was, each piece
+		 * went out as a packet of its own, and every one after the first could
+		 * wait on the server's delayed ACK.
+		*/
+		if ((len = req_room (sock, buffer, &p, end, 1024)) > 0) {
 			const char * stack = inet_info();
 			/* Screen geometry, so a transcoding proxy can size images for the
 			 * display instead of guessing.  UA-pixels/UA-color are the old
@@ -546,7 +639,7 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 				sprintf (portbuf, ":%u", (unsigned)hostport);
 			}
 			image_AspectRatio (&ua_aspw, &ua_asph);
-			len = sprintf (buffer,
+			p += sprintf (p,
 			      "HOST: %s%s\r\n"
 			      "User-Agent: Mozilla 4.0 (compatible; Atari "
 			      _HIGHWIRE_FULLNAME_ "/" _HIGHWIRE_VERSION_ " %s)\r\n"
@@ -566,67 +659,79 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			      name, portbuf, (stack ? stack : ""),
 			      vdi_dev.xres +1, vdi_dev.yres +1, ua_col, planes,
 			      ua_aspw, ua_asph, ua_fetch);
-			len = inet_send (sock, buffer, len);
 		}
-		if ((long)len > 0 && referer) {
+		if (len > 0 && referer) {
 			const char text[] = "Referer: ";
-			len = sizeof (text) -1;
-			memcpy (buffer, text, len);
-			len += location_FullName (referer,
-			                          buffer + len, sizeof(buffer) - len -2);
-			strcpy (buffer + len, "\r\n");
-			len = inet_send (sock, buffer, len +2);
+			if ((len = req_room (sock, buffer, &p, end, 2048)) > 0) {
+				p  = strchr (strcpy (p, text), '\0');
+				p += location_FullName (referer, p, end - p -3);
+				p  = strchr (strcpy (p, "\r\n"), '\0');
+			}
 		}
-		if ((long)len > 0 && auth) {
-			len = sprintf (buffer, "Authorization: Basic %s\r\n", auth);
-			len = inet_send (sock, buffer, len);
+		if (len > 0 && auth) {
+			if ((len = req_room (sock, buffer, &p, end,
+			                     (long)strlen (auth) + 32)) > 0) {
+				p += sprintf (p, "Authorization: Basic %s\r\n", auth);
+			}
 		}
-		if ((long)len > 0 && cfg_AllowCookies) {
+		if (len > 0 && cfg_AllowCookies) {
 			COOKIESET cset;
 			WORD      num = cookie_Jar (loc, &cset);
 			if (num) {
-				WORD       i      = 0;
-				const char text[] = "Cookie: ";
-				len = inet_send (sock, text, sizeof(text) -1);
-				do if ((long)len > 0) {
+				WORD i = 0;
+				if ((len = req_room (sock, buffer, &p, end, 16)) > 0) {
+					p = strchr (strcpy (p, "Cookie: "), '\0');
+				}
+				while (len > 0 && i < num) {
 					COOKIE cookie = cset.Cookie[i++];
-					if (cookie->NameLen + cookie->ValueLen < sizeof(buffer) -3) {
-						len = sprintf (buffer, "%s=%s%s",
-						               cookie->NameStr, cookie->ValueStr,
-						               (i < num ? "; " : "\r\n"));
-						len = inet_send (sock, buffer, len);
+					long   need   = cookie->NameLen + cookie->ValueLen + 4;
+					if ((len = req_room (sock, buffer, &p, end, need)) <= 0) {
+						break;
+					} else if (end - p >= need) {
+						p += sprintf (p, "%s=%s%s",
+						              cookie->NameStr, cookie->ValueStr,
+						              (i < num ? "; " : "\r\n"));
 					} else { /* buffer isn't large enough */
 						if (inet_send (sock, cookie->NameStr, cookie->NameLen) > 0 &&
 						    inet_send (sock, "=",             1)               > 0 &&
 						    inet_send (sock, cookie->ValueStr,cookie->ValueLen) > 0) {
-							len = inet_send (sock, (i < num ? "; " : "\r\n"), 2);
+							p = strchr (strcpy (p, (i < num ? "; " : "\r\n")), '\0');
 						} else {
 							len = -1;
-							break;
 						}
 					}
-				} while (i < num);
+				}
 			}
 		}
-		if ((long)len > 0 && post_buf) {
-			long n = post_buf->BufLength;
-			len = sprintf (buffer,
-			               "Content-type: %s\r\n"
-			               "Content-length: %li\r\n\r\n",
-			               post_buf->ContentType, n);
-			if ((long)(len = inet_send (sock, buffer, len)) > 0 && n) {
-				len = inet_send (sock, post_buf->Buffer, n);
+		if (len > 0 && post_buf) {
+			long size = post_buf->BufLength;
+			if ((len = req_room (sock, buffer, &p, end,
+			                     (long)strlen (post_buf->ContentType) + 64)) > 0) {
+				p += sprintf (p,
+				              "Content-type: %s\r\n"
+				              "Content-length: %li\r\n\r\n",
+				              post_buf->ContentType, size);
+				if (end - p > size) {
+					memcpy (p, post_buf->Buffer, size);
+					p += size;
+				} else if ((len = req_flush (sock, buffer, &p)) > 0 && size) {
+					len = inet_send (sock, post_buf->Buffer, size);
+				}
 			}
-		}
-		/* The blank line that ends the headers.  A POST has already sent one
-		 * ahead of its body, and sending a second puts two bytes on the wire
-		 * past the Content-length we just promised.
+		/* The blank line that ends the headers.  A POST has already put one
+		 * ahead of its body, and a second would be two bytes on the wire past
+		 * the Content-length just promised.
 		*/
-		if ((long)len >= 0 && !post_buf) {
-			len = inet_send (sock, "\r\n", 2);
+		} else if (len > 0) {
+			if ((len = req_room (sock, buffer, &p, end, 3)) > 0) {
+				p = strchr (strcpy (p, "\r\n"), '\0');
+			}
 		}
-		if ((long)len < 0) {
-			if ((long)len < -1) {
+		if (len > 0) {
+			len = req_flush (sock, buffer, &p);
+		}
+		if (len < 0) {
+			if (len < -1) {
 				sprintf (buffer, "<b>Error: %s</b><p><font size=\"2\">"
 				         "The connection was made, but sending the request "
 				         "failed with the error above.</font>",
@@ -641,20 +746,32 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			return (short)len;
 		}
 	}
-	hdr->Tail = buffer + sizeof(buffer) -1;
-	hdr->Tlen = 0;
+	*p_sock = sock;
+	return 0;
+}
+
+/*============================================================================*/
+/* Reads what has come of the reply header to the request http_request() sent,
+ * without waiting for more: 0 while it is not all there, then the reply code,
+ * or the error, described in hdr->Head.  The socket is closed and *p_sock -1
+ * after an error, and left for the body otherwise.
+*/
+short
+http_reply (LOCATION loc, HTTP_HDR * hdr, short * p_sock,
+            size_t blk_size, long tout_msec)
+{
+	char * buffer = hdr->Buffer;
+	char * ln_beg = hdr->LnBeg, * ln_end = hdr->LnEnd, * ln_brk = NULL;
+	size_t left   = hdr->Left;
+	int    reply  = hdr->Reply;
+	int    sock   = *p_sock;
+	long   n;
 	
-	tout_msec = (tout_msec * CLK_TCK) /1000; /* align to clock ticks */
-	do {
-		long n = inet_recv (sock, ln_end, (left <= blk_size ? left : blk_size));
+	while (left) {
+		n = http_recv (sock, ln_end, (left <= blk_size ? left : blk_size));
 		
 		if (n < 0) { /* connection broken */
-			if (reply) {
-				ln_brk = ln_end;   /* seems to be a wonky server */
-				*(ln_end++) = '\n';
-				*(ln_end++) = '\n';
-				*(ln_end)   = '\0';
-			} else {
+			if (!reply) {
 				reply = (short)n;
 			}
 			inet_close (sock);
@@ -662,24 +779,30 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			break;
 		
 		} else if (!n) { /* no data available yet */
+			/* Only a stall of all connections counts: a proxy may hold back
+			 * this reply while it fetches the others first. */
 			clock_t clk = clock();
-			if (!timeout) {
-				timeout = clk;
-				continue;
-			} else if ((clk -= timeout) < tout_msec) {
-				continue;
+			if (!hdr->Since) {
+				hdr->Since = clk;
+			} else if (clk - (http_heard > hdr->Since ? http_heard : hdr->Since)
+			           >= (tout_msec * CLK_TCK) /1000) {
+				clk -= hdr->Since;
+				clk *= 1000 / CLK_TCK;
+				sprintf (buffer, "Header %s %i.%03i sec.\n",
+				         (reply ? "stalled" : "timeout"),
+				         (int)(clk /1000), (int)(clk % 1000));
+				inet_close (sock);
+				*p_sock = -1;
+				return -ETIMEDOUT;
 			}
-			/* else timed out */
-			clk *= 1000 / CLK_TCK;
-			sprintf (buffer, "Header %s %i.%03i sec.\n", 
-			         (reply ? "stalled" : "timeout"),
-			         (int)(clk /1000), (int)(clk % 1000));
-			inet_close (sock);
-			sock = -1;
-			return -ETIMEDOUT;
+			hdr->LnBeg = ln_beg;
+			hdr->LnEnd = ln_end;
+			hdr->Left  = left;
+			hdr->Reply = reply;
+			return 0;
 		
 		} else {
-			timeout = 0;
+			hdr->Since = 0;
 			ln_brk  = memchr (ln_end, '\n', n);
 			ln_end += n;
 			left   -= n;
@@ -690,9 +813,10 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			}
 		}
 		
+	parse:
 		if (!reply) {
 			unsigned int major, minor;
-			hdr->LoclDate = time (NULL);
+			hdr->LoclDate = http_now();
 			if (sscanf (ln_beg, "HTTP/%u.%u %i", &major, &minor, &reply) < 3) {
 				reply = -1;
 				inet_close (sock);
@@ -738,9 +862,33 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 			n      = ln_end - ln_beg +1;
 			ln_brk = (n ? memchr (ln_beg, '\n', n) : NULL);
 		}
-	} while (left);
+		
+		if (!left && reply == 100) { /* Continue: the real one follows */
+			const char * tail = hdr->Tail;
+			size_t       tlen = hdr->Tlen;
+			while (tlen > 0 && isspace (*tail)) {
+				tlen--;
+				tail++;
+			}
+			hdr_start (hdr);
+			memmove (buffer, tail, tlen);
+			ln_beg = buffer;
+			ln_end = buffer + tlen;
+			*ln_end = '\0';
+			left   = hdr->Left - tlen;
+			reply  = 0;
+			if (tlen && (ln_brk = memchr (ln_beg, '\n', tlen)) != NULL) {
+				goto parse;
+			}
+		}
+	}
 	
 	if (reply <= 0) {
+		if (!reply) { /* a buffer full without a line */
+			reply = -1;
+			inet_close (sock);
+			sock = -1;
+		}
 		if (reply == -ECONNRESET) {
 			strcpy (buffer, "<b>Connection reset by peer</b><p><font size=\"2\">"
 			        "The server hung up before saying anything.</font>");
@@ -761,13 +909,7 @@ http_header (LOCATION loc, HTTP_HDR * hdr, size_t blk_size,
 	if (hdr->SrvrDate <= 0) {
 		hdr->SrvrDate = (hdr->Modified > 0 ? hdr->Modified : hdr->LoclDate);
 	}
-	
-	if (keep_alive) { /* keep_alive */
-		*keep_alive = sock;
-	
-	} else {
-		inet_close (sock);
-	}
+	*p_sock = sock;
 	return reply;
 }
 #endif /* USE_INET */

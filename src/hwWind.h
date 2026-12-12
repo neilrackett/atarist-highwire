@@ -17,6 +17,8 @@ struct hw_window {
 	UWORD    loading; /* number of frames to be loaded */
 	GRECT    Work;
 	WORD     IbarH;
+	BOOL     IbarDue;  /* info bar changed but not drawn yet */
+	long     IbarTime; /* clock() of its last drawing      */
 	WORD     TbarH;
 	UWORD    TbarMask;
 	WORD     TbarActv;
@@ -44,6 +46,7 @@ HwWIND  new_hwWind   (const char * name, const char * url, BOOL topNbot);
 
 #define hwWind_setName(HwWIND, name)    window_setName (&HwWIND->Base, name)
 void    hwWind_setInfo(HwWIND, const char *, BOOL statNinfo);
+void    hwWind_flushInfo (void);
 #define hwWind_raise(  HwWIND, BOOL)    window_raise (&HwWIND->Base, BOOL, NULL)
 void    hwWind_scroll (HwWIND, CONTAINR, long dx, long dy);
 void    hwWind_history(HwWIND, UWORD menu, BOOL renew);

@@ -163,6 +163,7 @@ new_paragraph (TEXTBUFF current)
 		return current->paragraph;
 	}
 	paragraph->Line = NULL;
+	paragraph->FmtWidth = -1;
 	
 	dombox_ctor (&paragraph->Box, current->parentbox, BC_TXTPAR);
 	chk = (long*)&paragraph_vTab;
@@ -240,6 +241,7 @@ add_paragraph (TEXTBUFF current, short vspace)
 		
 		paragraph->item = current->word;
 		paragraph->Line = NULL;
+		paragraph->FmtWidth = -1;
 		
 		dombox_ctor (&paragraph->Box, current->parentbox, BC_TXTPAR);
 		chk = (long*)&paragraph_vTab;
@@ -307,6 +309,31 @@ void paragrph_finish (TEXTBUFF current)
 
 
 /*----------------------------------------------------------------------------*/
+/* What the lines depend on besides the width: every word's size.  Pictures are
+ * sized first, as the layout would, and a top aligned one resizes itself to
+ * its line, so such a paragraph is never reused (0).
+*/
+static ULONG
+format_sig (PARAGRPH par, long int_width)
+{
+	WORDITEM word = par->item;
+	ULONG    sig  = 1;
+
+	while (word) {
+		if (word->image) {
+			if (word->vertical_align == ALN_TOP) return 0;
+			if (int_width >= 0) image_calculate (word->image, int_width);
+		}
+		sig = ((sig << 5) | (sig >> 27)) ^ (UWORD)word->word_width;
+		sig = ((sig << 5) | (sig >> 27)) ^ (((ULONG)(UWORD)word->word_height <<16)
+		                                    | (UWORD)word->word_tail_drop);
+		sig += word->line_brk;
+		word = word->next_word;
+	}
+	return (sig ? sig : 1);
+}
+
+/*----------------------------------------------------------------------------*/
 static void
 vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 {
@@ -319,6 +346,9 @@ vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 	long       r_height  = 0;
 	H_ALIGN    align;
 	WORD hanging, hang_nxt;
+	BOOL       memo      = (!blocker->L.bottom && !blocker->L.width
+	                        && !blocker->R.bottom && !blocker->R.width);
+	ULONG      fmt_sig   = 0;
 
 	/* supress 'a name' tags from making empty lines */
 	/* This supresses more than it should heise.de/ct/ */
@@ -338,7 +368,17 @@ vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 		}
 	}
 	int_width    = width -= dombox_LftDist (This) + dombox_RgtDist (This);
-	This->Rect.H = dombox_TopDist (This);
+
+	/* With no float cutting in, the same width and the same word sizes give
+	 * the same lines, which a reflow for one picture would otherwise redo for
+	 * every paragraph on the page. */
+	if (memo && par->FmtWidth == width && par->FmtX == This->Rect.X
+	    && (fmt_sig = format_sig (par, int_width)) != 0
+	    && par->FmtSig == fmt_sig) {
+		return;
+	}
+	par->FmtWidth = -1;
+	This->Rect.H  = dombox_TopDist (This);
 	
 	if (par->Box.TextIndent < 0) {
 		hanging  = 0;
@@ -397,6 +437,7 @@ vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 				 * lines built so far stay, the list is already terminated by
 				 * the NULL just stored, and the tail below skips itself. */
 				hw_lowmemory();
+				memo = FALSE;
 				break;
 			}
 			line->NextLine = NULL;
@@ -565,6 +606,12 @@ vTab_format (DOMBOX * This, long width, BLOCKER blocker)
 	}
 	This->Rect.W += dombox_LftDist (This) + dombox_RgtDist (This);
 	This->Rect.H += dombox_BotDist (This);
+
+	if (memo && (fmt_sig || (fmt_sig = format_sig (par, -1)) != 0)) {
+		par->FmtWidth = width;
+		par->FmtX     = This->Rect.X;
+		par->FmtSig   = fmt_sig;
+	}
 }
 
 

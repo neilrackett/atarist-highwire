@@ -36,9 +36,8 @@ From the top of the source tree:
 
   stcmd make            the default, a 68000 build
   stcmd make 000        68000: ST, STE, Mega ST and STE
-  stcmd make 030        68030 with no FPU: any Falcon or TT
-  stcmd make 03f        68030 with a 68881/2 fitted, and faster
-  stcmd make 040        68040
+  stcmd make 030        68030 or 68040, no FPU needed: Falcon, TT
+  stcmd make 03f        the same with an FPU fitted, and faster
   stcmd make 060        68060
   stcmd make v4e        ColdFire, for the FireBee
   stcmd make dist       every one of them, side by side
@@ -50,10 +49,10 @@ under its own name, then zips the lot into build/hwYYMMDD.zip.
 GitHub builds the snapshot releases with make release, which adds
 the names they are uploaded under, in build/release/.
 
-   The image libraries -- giflib, libpng and libjpeg -- are in
-neither the container nor the FreeMiNT packages, so lib/ carries
-them prebuilt for each CPU.  lib/README.md says where they came
-from.
+   The image libraries -- libpng and libjpeg -- are in neither
+the container nor the FreeMiNT packages, so lib/ carries them
+prebuilt for each CPU, and lib/README.md says where they came
+from.  GIF is decoded by HighWire itself.
 
 GEM Lib use
 

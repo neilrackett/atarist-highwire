@@ -547,6 +547,9 @@ struct paragraph_item {
 	WORDITEM item;
 	WORDLINE Line;    /* list of word lines */
 	PARAGRPH next_paragraph;
+	long     FmtWidth; /* width, x and word sizes Line was laid out for */
+	long     FmtX;     /* with no float cutting in, so a reflow can     */
+	ULONG    FmtSig;   /* keep it; FmtWidth -1 if there are none        */
 };
 
 struct frame_item {
