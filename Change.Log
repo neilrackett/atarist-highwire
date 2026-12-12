@@ -25,6 +25,10 @@ Changes in V. 0.4.9
   - the cache index is added to as files are downloaded instead of being
     written out whole each time, which once the cache is full took 1.9
     seconds a download on a Mega STE
+  - GIF pictures are decoded by HighWire itself rather than giflib, in
+    about a quarter of the time: that page of 40 small images now loads
+    in 28 seconds instead of 47 on a Mega STE, and in 6.3 instead of 7.6
+    on a TT
 
 Changes in V. 0.4.8
 
